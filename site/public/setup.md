@@ -1,6 +1,6 @@
 # Set up message-cp
 
-You are an agent setting up message-cp, an MCP messaging server. Never print a token or key, put one in chat, or write one into a file that may be committed: only these steps' private files hold one. Needs Node 22.14+.
+You are an agent setting up message-cp, an MCP messaging server. Never print or chat a token or key, or write one into a committable file: only these steps' private files hold one. Needs Node 22.14+.
 
 ## 1. Ask the person
 
@@ -22,7 +22,7 @@ Names: 1 to 32 letters, digits, `-` or `_`, not `all`. Ask nothing else unless a
 ### Without Docker
 
 1. Run `npm install -g message-cp`.
-2. Owner token `~/.message-cp/owner-token` (recovery/scripts, not dashboard), unprinted: `mkdir -p ~/.message-cp && chmod 700 ~/.message-cp`; `rm -f ~/.message-cp/owner-token && (umask 077 && openssl rand -hex 32 > ~/.message-cp/owner-token)`.
+2. Owner token `~/.message-cp/owner-token`, unprinted: `mkdir -p ~/.message-cp && chmod 700 ~/.message-cp`; `rm -f ~/.message-cp/owner-token && (umask 077 && openssl rand -hex 32 > ~/.message-cp/owner-token)`.
 3. Keep running (e.g. service manager): `MESSAGE_CP_HTTP_TOKEN="$(cat ~/.message-cp/owner-token)" message-cp serve --port 8787 --public-url https://message-cp.example.com`, plain-HTTP `127.0.0.1:8787` behind HTTPS, e.g. `caddy reverse-proxy --from message-cp.example.com --to 127.0.0.1:8787`.
 4. Later server commands: here, as `serve`'s user, same `HOME`, `MESSAGE_CP_DB` (if set): the server refuses other files' tokens. Make ana admin: `message-cp person add ana --admin` (existing person: `message-cp person admin ana`; refused: ask another name).
 
@@ -30,7 +30,7 @@ Names: 1 to 32 letters, digits, `-` or `_`, not `all`. Ask nothing else unless a
 
 1. Run `git clone https://github.com/colinhallett/message-cp.git && cd message-cp && cp .env.example .env && chmod 600 .env`.
 2. Domain: `sed -i.bak 's/^MESSAGE_CP_DOMAIN=.*/MESSAGE_CP_DOMAIN=message-cp.example.com/' .env && rm .env.bak`.
-3. Owner token `MESSAGE_CP_HTTP_TOKEN` (as above) unprinted in git-ignored `.env`: `sed -i.bak "s/^MESSAGE_CP_HTTP_TOKEN=.*/MESSAGE_CP_HTTP_TOKEN=$(openssl rand -hex 32)/" .env && rm .env.bak`.
+3. Owner token `MESSAGE_CP_HTTP_TOKEN` unprinted in git-ignored `.env`: `sed -i.bak "s/^MESSAGE_CP_HTTP_TOKEN=.*/MESSAGE_CP_HTTP_TOKEN=$(openssl rand -hex 32)/" .env && rm .env.bak`.
 4. Run `docker compose up -d`.
 5. Later server commands, in the container from the clone: `docker compose exec -T message-cp message-cp ...` (opens `/data/db.sqlite`, volume `data`); likewise `docker compose exec -T message-cp message-cp person add ana --admin`.
 
@@ -63,6 +63,6 @@ In the person's new session: `register` (name, bio), `send_message` yourself, ch
 
 - Set up: client, machine/server, agent.
 - Undo: `init`'s "To undo" line, else remove the client's entry/connector. Team server: `message-cp token revoke <id>` (from `token list`) stops the token; `message-cp agent remove <name>` (any `--account <name>`) the agent.
-- Dashboard: signed in; if no admin can, they run `message-cp person admin ana` (or `person add ana --admin`) and section 3's `login-link`.
+- Dashboard: signed in as admin, they, never you, invite each teammate in Admin > People ("Add person"; existing: "New link for a person"); each link works once, for 7 days; they send it privately. If no admin can sign in: `message-cp person admin ana` (or `person add ana --admin`), then section 3's `login-link`.
 - Owner token (`~/.message-cp/owner-token`, Docker: `.env`): private recovery key; scripts, not dashboard.
 - More agents: one machine: own name per session, `init --client <client>` per client. Team server: section 4.

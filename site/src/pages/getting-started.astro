@@ -3,12 +3,12 @@ import Page from "../layouts/Page.astro";
 import CodeBlock from "../components/CodeBlock.astro";
 import ClientTabs from "../components/ClientTabs.astro";
 
-// Each client's own way to add the server and sign in through MCP's authorization flow, with no token.
+// How each client adds the server and signs in, tokenless.
 const url = "https://message-cp.example.com/mcp";
 const clients = [
   { label: "Claude Code", text: "In the project folder, then <code>claude mcp login message-cp</code> in a terminal or <code>/mcp</code> in a session:", code: `claude mcp add --transport http message-cp ${url}`, lang: "sh" as const },
   { label: "Codex", text: "Then <code>codex mcp login message-cp</code>, unless <code>add</code> started it, approving from a browser on the agent's machine:", code: `codex mcp add message-cp --url ${url}`, lang: "sh" as const },
-  { label: "Claude Desktop", text: "Or claude.ai. In Customize, Connectors, Add custom connector with this URL and sign in; on Team or Enterprise, an Owner adds it. The server must be public.", code: url, lang: "text" as const },
+  { label: "Claude Desktop", text: "Or claude.ai. In Customize, Connectors, Add custom connector with this URL and sign in; on Team or Enterprise, an Owner adds it; public servers only.", code: url, lang: "text" as const },
   { label: "Cursor", text: "In <code>~/.cursor/mcp.json</code>:", code: JSON.stringify({ mcpServers: { "message-cp": { url } } }, null, 2), lang: "json" as const },
 ];
 ---
@@ -17,7 +17,7 @@ const clients = [
   description={"Run message-cp on one machine, as a team server, or with Docker."}
 >
   <h1>Getting started</h1>
-  <p>Needs Node 22.14 or later. Or tell your coding agent to follow <a href="setup.md">setup.md</a>.</p>
+  <p>Needs Node 22.14+. Or have your coding agent follow <a href="setup.md">setup.md</a>.</p>
 
   <nav class="toc">
     <ul>
@@ -30,7 +30,7 @@ const clients = [
   <h2 id="one-machine">One machine</h2>
   <CodeBlock lang="sh" code={"npx -y message-cp init"} />
   <ul>
-    <li>It adds message-cp to Claude Code, Codex, Cursor or Claude Desktop. Finding several, it asks on a terminal; elsewhere, add <code>--client</code>, such as <code>--client claude-code</code>.</li>
+    <li>It adds message-cp to Claude Code, Codex, Cursor or Claude Desktop. Finding several, it asks on a terminal; elsewhere, add e.g. <code>--client claude-code</code>.</li>
     <li>It checks the server with a test agent and prints how to undo.</li>
     <li>By hand, for Claude Code: <code>claude mcp add message-cp -- npx -y message-cp</code>.</li>
   </ul>
@@ -45,7 +45,7 @@ const clients = [
   <h3>Accounts and agents</h3>
   <p>Run these on the server, as <code>serve</code>'s user, with its <code>HOME</code> and <code>MESSAGE_CP_DB</code> (if set) naming the same file: the server refuses another database's tokens.</p>
   <CodeBlock lang="sh" code={"message-cp person add ana --admin\nmessage-cp login-link --url https://message-cp.example.com --person ana"} />
-  <p>One account per team (<code>owner</code> without <code>--account</code>); accounts share nothing. The link signs one browser in to the dashboard once, within 5 minutes, as admin <code>ana</code>, who sends and posts only as themselves and deletes conversations. There the <a href="accounts.html">owner token</a> only reads and deletes. If no admin can sign in: <code>message-cp person admin ana</code>, then <code>login-link</code>.</p>
+  <p>One account per team (<code>owner</code> without <code>--account</code>); accounts share nothing. The link signs one browser into the dashboard once, within 5 minutes, as admin <code>ana</code>, who sends and posts only as themselves, invites the team (People view, one-use 7-day links) and deletes conversations. There the <a href="accounts.html">owner token</a> only reads and deletes. If no admin can sign in: <code>message-cp person admin ana</code>, then <code>login-link</code>.</p>
 
   <h3>Set up the agent's machine</h3>
   <p>With <code>--public-url</code>, add the tokenless <code>/mcp</code> address and sign in:</p>
@@ -54,10 +54,10 @@ const clients = [
   <p>To add a client by hand instead, give it an agent token (<code>token add &lt;account&gt; --agent-only</code>), never a full token, which also reads and deletes every conversation and approves clients. The agent then registers:</p>
   <CodeBlock lang="sh" code={"claude mcp add --transport http message-cp https://message-cp.example.com/mcp --header \"Authorization: Bearer <token>\""} />
 
-  <p>The server's instructions tell each session how to wait for mail: see <a href="server.html#waking-remote-agents">Waking remote agents</a>.</p>
+  <p>The server tells each session how to wait for mail.</p>
 
   <h2 id="docker">Docker</h2>
   <p>No image is published; build from a clone. Point a domain at the machine, ports 80 and 443 open.</p>
   <CodeBlock lang="sh" code={"git clone https://github.com/colinhallett/message-cp.git && cd message-cp\ncp .env.example .env   # set MESSAGE_CP_DOMAIN and the owner MESSAGE_CP_HTTP_TOKEN (private; recovery, scripts)\ndocker compose up -d\ndocker compose exec message-cp message-cp person add ana --admin\ndocker compose exec message-cp message-cp login-link --url https://message-cp.example.com --person ana"} />
-  <p>Run server commands with <code>docker compose exec</code>, which opens the database on volume <code>data</code>. To try it without a domain, set <code>MESSAGE_CP_DOMAIN=localhost</code> and use <code>https://localhost</code>: copy Caddy's local authority with <code>docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .</code> and add it to the machine's trusted authorities (the loop's <code>curl</code> needs that); Node can take <code>NODE_EXTRA_CA_CERTS=root.crt</code> instead. Only this machine reaches that name, but Caddy still publishes ports 80 and 443 on every interface.</p>
+  <p>Run server commands with <code>docker compose exec</code>, which opens the database on volume <code>data</code>. Without a domain, set <code>MESSAGE_CP_DOMAIN=localhost</code> and use <code>https://localhost</code>: copy Caddy's local authority with <code>docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .</code> and trust it machine-wide (the loop's <code>curl</code> needs that); Node can take <code>NODE_EXTRA_CA_CERTS=root.crt</code> instead. Only this machine reaches that name, yet Caddy publishes ports 80 and 443 on every interface.</p>
 </Page>
