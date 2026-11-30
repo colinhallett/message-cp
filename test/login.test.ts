@@ -8,7 +8,19 @@ import { accountForToken, addAccount, listAccounts, listTokens, revokeToken } fr
 import { addPerson, registerAgent, removePerson } from "../src/agents.js";
 import { OWNER_ACCOUNT, openDb, type AccountId, type Db } from "../src/db.js";
 import { startHttp, type HttpServer } from "../src/http.js";
-import { LOGIN_CODE_TTL_MS, LoginError, LoginRefused, MAX_LOGIN_CODES, dashboardUrl, loginLink, makeLoginCode, redeemLoginCode } from "../src/login.js";
+import {
+  COUNT_UNUSED_LINKS,
+  DELETE_OLD_CODES,
+  EXPIRED_CODE_KEPT_MS,
+  LOGIN_CODE_TTL_MS,
+  LoginError,
+  LoginRefused,
+  MAX_LOGIN_CODES,
+  dashboardUrl,
+  loginLink,
+  makeLoginCode,
+  redeemLoginCode,
+} from "../src/login.js";
 
 // `message-cp login-link`: a one-time code in a dashboard link's fragment, redeemed once with POST /api/login for a
 // dashboard sign-in session of a new token.
@@ -102,9 +114,29 @@ describe("makeLoginCode and redeemLoginCode", () => {
     expect(c.expiresAt).toBe(now + LOGIN_CODE_TTL_MS);
     expect(LOGIN_CODE_TTL_MS).toBe(5 * 60 * 1000);
     const before = everything();
-    expect(refusal(() => redeemLoginCode(db, c.code, now + LOGIN_CODE_TTL_MS))).toBe("invalid");
+    expect(refusal(() => redeemLoginCode(db, c.code, now + LOGIN_CODE_TTL_MS))).toBe("expired");
     expect(everything()).toEqual(before);
     expect(redeemLoginCode(db, c.code, now + LOGIN_CODE_TTL_MS - 1)).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("still says an expired code has expired after other codes were made, until it has been kept EXPIRED_CODE_KEPT_MS", () => {
+    const now = Date.now();
+    const c = makeLoginCode(db, "owner", undefined, now);
+    const expired = c.expiresAt;
+    // Each new code deletes the codes that expired over EXPIRED_CODE_KEPT_MS ago, not this one.
+    makeLoginCode(db, "owner", undefined, expired);
+    makeLoginCode(db, "owner", undefined, expired + EXPIRED_CODE_KEPT_MS - 1);
+    const before = everything();
+    try {
+      redeemLoginCode(db, c.code, expired + EXPIRED_CODE_KEPT_MS - 1);
+      throw new Error("not refused");
+    } catch (err) {
+      expect((err as LoginRefused).reason).toBe("expired");
+      expect((err as Error).message).toBe("This link has expired.");
+    }
+    expect(everything()).toEqual(before);
+    makeLoginCode(db, "owner", undefined, expired + EXPIRED_CODE_KEPT_MS);
+    expect(refusal(() => redeemLoginCode(db, c.code, expired + EXPIRED_CODE_KEPT_MS))).toBe("invalid");
   });
 
   it("gives no token for a person removed after the link was made, even if the name is a person's again", () => {
@@ -123,18 +155,20 @@ describe("makeLoginCode and redeemLoginCode", () => {
         throw new Error("not refused");
       } catch (err) {
         expect((err as LoginRefused).reason).toBe("invalid");
-        expect((err as Error).message).toBe("This link has expired or is not valid.");
+        expect((err as Error).message).toBe("This link is not valid.");
       }
     }
   });
 
-  it("deletes expired codes, and refuses past MAX_LOGIN_CODES unused ones", () => {
+  it("deletes codes kept EXPIRED_CODE_KEPT_MS past expiry, and refuses past MAX_LOGIN_CODES unused unexpired ones", () => {
     const now = Date.now();
+    makeLoginCode(db, "owner", undefined, now - EXPIRED_CODE_KEPT_MS - LOGIN_CODE_TTL_MS);
+    // Expired but kept, and not counted.
     makeLoginCode(db, "owner", undefined, now - LOGIN_CODE_TTL_MS);
     const insert = db.prepare("INSERT INTO login_codes (code_hash, account_id, expires_at) VALUES (?, 1, ?)");
     for (let i = 0; i < MAX_LOGIN_CODES - 1; i++) insert.run(`h${i}`, now + 60_000);
     makeLoginCode(db, "owner", undefined, now);
-    expect(rows("SELECT * FROM login_codes WHERE expires_at <= ?", now)).toHaveLength(0);
+    expect(rows("SELECT expires_at FROM login_codes WHERE expires_at <= ?", now)).toEqual([{ expires_at: now }]);
     expect(() => makeLoginCode(db, "owner", undefined, now)).toThrow(LoginError);
     // A used code no longer counts.
     db.prepare("UPDATE login_codes SET used_at = ? WHERE code_hash = 'h0'").run(now);
@@ -144,7 +178,8 @@ describe("makeLoginCode and redeemLoginCode", () => {
   it("finds codes by index in its transactions, without scanning the table", () => {
     const plan = (sql: string, ...p: unknown[]) =>
       (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...p) as { detail: string }[]).map((r) => r.detail).join("\n");
-    expect(plan("DELETE FROM login_codes WHERE expires_at <= ?", 0)).toMatch(/USING (COVERING )?INDEX login_codes_by_expiry/);
+    expect(plan(DELETE_OLD_CODES, 0)).toMatch(/USING (COVERING )?INDEX login_codes_by_expiry/);
+    expect(plan(COUNT_UNUSED_LINKS, 0)).toBe("SEARCH login_codes USING INDEX login_codes_unused_links_by_expiry (expires_at>?)");
     expect(plan("SELECT id, account_id, person_id, expires_at, used_at FROM login_codes WHERE code_hash = ?", "x")).toMatch(/USING INDEX sqlite_autoindex_login_codes_1/);
     expect(plan("UPDATE login_codes SET used_at = ? WHERE id = ?", 0, 1)).toMatch(/USING INTEGER PRIMARY KEY/);
   });

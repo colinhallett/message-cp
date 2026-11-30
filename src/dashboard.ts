@@ -3045,7 +3045,8 @@ async function checkToken() {
 // is in flight; a token submitted or forgotten meanwhile wins, so the answer is dropped. A used, cancelled, expired or
 // unknown code, or no answer, leaves the form with the reason.
 const LINK_USED = "This link was already used. Make a new one on the server or ask an admin, or enter a token.";
-const LINK_INVALID = "This link has expired or is not valid. Make a new one on the server or ask an admin, or enter a token.";
+const LINK_EXPIRED = "This link has expired. Make a new one on the server or ask an admin, or enter a token.";
+const LINK_INVALID = "This link is not valid. Make a new one on the server or ask an admin, or enter a token.";
 const LINK_CANCELLED = "This link was cancelled. Ask an admin for a new one, or enter a token.";
 async function login(code) {
   ask();
@@ -3081,6 +3082,7 @@ async function login(code) {
     return start();
   }
   if (answer.reason === "used") return ask(LINK_USED);
+  if (answer.reason === "expired") return ask(LINK_EXPIRED);
   if (answer.reason === "invalid") return ask(LINK_INVALID);
   if (answer.reason === "cancelled") return ask(LINK_CANCELLED);
   if (answer.status === 503) return ask("The server is busy (503), so the link was not used. Open it again in a moment.");

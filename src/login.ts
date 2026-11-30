@@ -36,16 +36,25 @@ function requireAdmin(db: Db, account: AccountId, admin: number): void {
   if (!live) throw new NotAdminError();
 }
 
-/** Why a code gave no token: used once already, an invite cancelled, or unknown, expired, or for a person no longer live. */
+/**
+ * Why a code gave no token: used once already, an invite cancelled, expired, or ("invalid") malformed, unknown or for a
+ * person no longer live.
+ */
 export class LoginRefused extends Error {
-  constructor(readonly reason: "used" | "cancelled" | "invalid") {
+  constructor(readonly reason: "used" | "cancelled" | "expired" | "invalid") {
     super(
-      reason === "used" ? "This link was already used." : reason === "cancelled" ? "This link was cancelled." : "This link has expired or is not valid.",
+      reason === "used"
+        ? "This link was already used."
+        : reason === "cancelled"
+          ? "This link was cancelled."
+          : reason === "expired"
+            ? "This link has expired."
+            : "This link is not valid.",
     );
   }
 }
 
-/** `login-link` codes not yet used or expired, kept at once across the server; past this a new one is refused. */
+/** `login-link` codes neither used nor expired, at once across the server; past this a new one is refused. */
 export const MAX_LOGIN_CODES = 1000;
 /**
  * Invites one account has made that have not expired, used and cancelled ones included; past this its next is refused.
@@ -64,6 +73,11 @@ export const MAX_SESSIONS_PER_TOKEN = 100;
 export const LOGIN_CODE_TTL_MS = 5 * 60 * 1000;
 /** How long an invite works once it is made. */
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * How long an expired code is kept after it expires, so redeeming it says it has expired rather than that it is not
+ * valid. As long as an invite lasts, since invites are forwarded and opened late.
+ */
+export const EXPIRED_CODE_KEPT_MS = INVITE_TTL_MS;
 const CODE = /^[0-9a-f]{64}$/;
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -97,8 +111,9 @@ export interface LoginCode {
 
 /**
  * A new code for the account named `account`, signing in as its live person `person` (any case) if given, else with a
- * full token of the account. One transaction: deletes expired codes, refuses past MAX_LOGIN_CODES, an unknown account,
- * and a person name that is unknown, removed or an agent's, then stores the code's hash with its expiry.
+ * full token of the account. One transaction: deletes codes that expired over EXPIRED_CODE_KEPT_MS ago, refuses past
+ * MAX_LOGIN_CODES, an unknown account, and a person name that is unknown, removed or an agent's, then stores the code's
+ * hash with its expiry.
  */
 export const makeLoginCode = (db: Db, account: string, person?: string, now = Date.now()): LoginCode =>
   db.transaction((): LoginCode => {
@@ -117,20 +132,30 @@ export const makeLoginCode = (db: Db, account: string, person?: string, now = Da
     return { code, account: acct.name, ...(bound && { person: bound.name }), expiresAt };
   }).immediate();
 
+// Run by storeCode under the write lock. Expired codes stay EXPIRED_CODE_KEPT_MS before the DELETE removes them, so both
+// counts skip them with `expires_at > ?`. The DELETE is found through `login_codes_by_expiry`; an account's invites
+// through `login_codes_invites`, at most about 2 * MAX_INVITES_PER_ACCOUNT rows within the kept time; the unused
+// `login-link` codes through `login_codes_unused_links_by_expiry`, reading only the unexpired ones, at most
+// MAX_LOGIN_CODES, however many expired ones `message-cp login-link`, run only on the server, has left.
+export const DELETE_OLD_CODES = "DELETE FROM login_codes WHERE expires_at <= ?";
+export const COUNT_INVITES = "SELECT count(*) FROM login_codes WHERE invite = 1 AND account_id = ? AND expires_at > ?";
+export const COUNT_UNUSED_LINKS = "SELECT count(*) FROM login_codes WHERE invite = 0 AND used_at IS NULL AND expires_at > ?";
+
 /**
- * Inside the caller's transaction: deletes expired codes, then stores the hash of a new code for `account` (and
- * `person`, if not null): with `invite`, an invite lasting INVITE_TTL_MS, refused past MAX_INVITES_PER_ACCOUNT; else a
- * `login-link` code lasting LOGIN_CODE_TTL_MS, refused past MAX_LOGIN_CODES.
+ * Inside the caller's transaction: deletes codes that expired over EXPIRED_CODE_KEPT_MS ago, then stores the hash of a
+ * new code for `account` (and `person`, if not null): with `invite`, an invite lasting INVITE_TTL_MS, refused past
+ * MAX_INVITES_PER_ACCOUNT; else a `login-link` code lasting LOGIN_CODE_TTL_MS, refused past MAX_LOGIN_CODES. Neither
+ * count includes expired codes.
  */
 function storeCode(db: Db, account: AccountId, person: number | null, invite: boolean, now: number): { id: number; code: string; expiresAt: number } {
-  db.prepare("DELETE FROM login_codes WHERE expires_at <= ?").run(now);
+  db.prepare(DELETE_OLD_CODES).run(now - EXPIRED_CODE_KEPT_MS);
   if (invite) {
-    const made = db.prepare("SELECT count(*) FROM login_codes WHERE invite = 1 AND account_id = ?").pluck().get(account) as number;
+    const made = db.prepare(COUNT_INVITES).pluck().get(account, now) as number;
     if (made >= MAX_INVITES_PER_ACCOUNT) {
       throw new LoginError(`This account has made ${MAX_INVITES_PER_ACCOUNT} invites in the last 7 days; try again once some expire.`);
     }
   } else {
-    const pending = db.prepare("SELECT count(*) FROM login_codes WHERE invite = 0 AND used_at IS NULL").pluck().get() as number;
+    const pending = db.prepare(COUNT_UNUSED_LINKS).pluck().get(now) as number;
     if (pending >= MAX_LOGIN_CODES) throw new LoginError(`There are already ${MAX_LOGIN_CODES} unused links; try again once some expire.`);
   }
   const code = randomBytes(32).toString("hex");
@@ -700,8 +725,9 @@ export const cancelInvite = (db: Db, account: AccountId, id: number, now = Date.
  * live person of the code's own account, else a full token. Answers the id of a new dashboard sign-in session for that
  * token, stored only as a hash in `dashboard_sessions`; the token itself is returned to nobody. One transaction finds
  * the code, marks it used, issues the token and starts the session, so a code gives at most one, from any number of
- * processes. Throws `LoginRefused` for a cancelled invite, a used code, and for an unknown or expired one or a person
- * since removed; the message never quotes the code.
+ * processes. Throws `LoginRefused` for a cancelled invite, a used code, an expired one (until the first code made
+ * EXPIRED_CODE_KEPT_MS or more after it expired deletes it, after which it reads as unknown), and for an unknown one or
+ * a person since removed; the message never quotes the code.
  */
 export const redeemLoginCode = (db: Db, code: string, now = Date.now()): string =>
   db.transaction((): string => {
@@ -715,7 +741,7 @@ export const redeemLoginCode = (db: Db, code: string, now = Date.now()): string 
     // A cancelled invite has `used_at` set too, so this comes first.
     if (row.cancelled_at !== null) throw new LoginRefused("cancelled");
     if (row.used_at !== null) throw new LoginRefused("used");
-    if (row.expires_at <= now) throw new LoginRefused("invalid");
+    if (row.expires_at <= now) throw new LoginRefused("expired");
     let person: { id: number; name: string } | undefined;
     if (row.person_id !== null) {
       person = db

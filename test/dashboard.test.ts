@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { accountForToken, addAccount, addToken, listAccounts, recordClient, revokeToken } from "../src/accounts.js";
-import { cancelInvite, makeInvite, makeLoginCode, redeemLoginCode, signInWithToken } from "../src/login.js";
+import { LOGIN_CODE_TTL_MS, cancelInvite, makeInvite, makeLoginCode, redeemLoginCode, signInWithToken } from "../src/login.js";
 import { connectAgent } from "../src/connect.js";
 import { OWNER_ACCOUNT, openDb, type Db } from "../src/db.js";
 import { addPerson, identityOf, purgeAgent, registerAgent, registerWithIdentity, removeAgent, removePerson, setPersonAdmin, setStatus } from "../src/agents.js";
@@ -1140,9 +1140,18 @@ describe("the page's channels and messages", () => {
       expect(page.store.size).toBe(0);
     });
 
-    it("shows the token form saying an unknown code has expired or is not valid", async () => {
+    it("shows the token form saying an expired code has expired", async () => {
+      const { code } = makeLoginCode(db, "owner", undefined, Date.now() - LOGIN_CODE_TTL_MS);
+      const page = await openLink(`#code=${code}`);
+      await page.until(() => page.elements["status-line"].textContent.startsWith("This link has expired. Make a new one"));
+      expect(page.elements["login"].hidden).toBe(false);
+      expect(page.elements["view"].hidden).toBe(true);
+      expect(page.store.size).toBe(0);
+    });
+
+    it("shows the token form saying an unknown code is not valid", async () => {
       const page = await openLink(`#code=${"0".repeat(64)}`);
-      await page.until(() => page.elements["status-line"].textContent.startsWith("This link has expired or is not valid."));
+      await page.until(() => page.elements["status-line"].textContent.startsWith("This link is not valid."));
       expect(page.elements["login"].hidden).toBe(false);
       expect(page.store.size).toBe(0);
     });
