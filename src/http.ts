@@ -1525,7 +1525,7 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
    * POST /api/login: `{ code }`, a one-time code from a `message-cp login-link` link or an invite, with no token. Answers
    * `{ session }`, the id of a dashboard sign-in session for a new full or person token of the code's account (the token
    * itself is returned to nobody), or 400 with `reason` "cancelled" (an invite an admin cancelled), "used", "expired"
-   * or "invalid" (unknown, or for a person since removed) and a message that never quotes the code.
+   * or "invalid" (missing, malformed, unknown, or for a person since removed) and a message that never quotes the code.
    */
   const apiLogin = (req: IncomingMessage, res: ServerResponse) =>
     withOAuthBody(req, res, (text) => {

@@ -248,6 +248,7 @@ describe("the invite cap", () => {
     // Expired invites stop counting, and are deleted once they have been kept EXPIRED_CODE_KEPT_MS.
     const later = Date.now() + INVITE_TTL_MS;
     const made = () => db.prepare("SELECT count(*) FROM login_codes WHERE account_id = ? AND invite = 1").pluck().get(OWNER_ACCOUNT);
+    // The account still holds MAX_INVITES_PER_ACCOUNT invites, all expired, and may make another.
     expect(mkInvite(OWNER_ACCOUNT, "ana", later)).toMatchObject({ name: "ana" });
     expect(made()).toBe(MAX_INVITES_PER_ACCOUNT + 1);
     expect(mkInvite(OWNER_ACCOUNT, "ana", later + EXPIRED_CODE_KEPT_MS)).toMatchObject({ name: "ana" });

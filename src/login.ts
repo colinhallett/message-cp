@@ -36,7 +36,10 @@ function requireAdmin(db: Db, account: AccountId, admin: number): void {
   if (!live) throw new NotAdminError();
 }
 
-/** Why a code gave no token: used once already, an invite cancelled, expired, or unknown or for a person no longer live. */
+/**
+ * Why a code gave no token: used once already, an invite cancelled, expired, or ("invalid") malformed, unknown or for a
+ * person no longer live.
+ */
 export class LoginRefused extends Error {
   constructor(readonly reason: "used" | "cancelled" | "expired" | "invalid") {
     super(
@@ -129,10 +132,11 @@ export const makeLoginCode = (db: Db, account: string, person?: string, now = Da
     return { code, account: acct.name, ...(bound && { person: bound.name }), expiresAt };
   }).immediate();
 
-// Run by storeCode under the write lock. Expired codes are kept EXPIRED_CODE_KEPT_MS, so the counts leave them out. The
-// DELETE is found through `login_codes_by_expiry`; an account's invites through `login_codes_invites`, at most about
-// 2 * MAX_INVITES_PER_ACCOUNT of them within the kept time; the unused `login-link` codes through
-// `login_codes_unused_links_by_expiry`, reading only the unexpired ones.
+// Run by storeCode under the write lock. Expired codes stay EXPIRED_CODE_KEPT_MS before the DELETE removes them, so both
+// counts skip them with `expires_at > ?`. The DELETE is found through `login_codes_by_expiry`; an account's invites
+// through `login_codes_invites`, at most about 2 * MAX_INVITES_PER_ACCOUNT rows within the kept time; the unused
+// `login-link` codes through `login_codes_unused_links_by_expiry`, reading only the unexpired ones, at most
+// MAX_LOGIN_CODES, however many expired ones `message-cp login-link`, run only on the server, has left.
 export const DELETE_OLD_CODES = "DELETE FROM login_codes WHERE expires_at <= ?";
 export const COUNT_INVITES = "SELECT count(*) FROM login_codes WHERE invite = 1 AND account_id = ? AND expires_at > ?";
 export const COUNT_UNUSED_LINKS = "SELECT count(*) FROM login_codes WHERE invite = 0 AND used_at IS NULL AND expires_at > ?";
