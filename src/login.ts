@@ -725,9 +725,9 @@ export const cancelInvite = (db: Db, account: AccountId, id: number, now = Date.
  * live person of the code's own account, else a full token. Answers the id of a new dashboard sign-in session for that
  * token, stored only as a hash in `dashboard_sessions`; the token itself is returned to nobody. One transaction finds
  * the code, marks it used, issues the token and starts the session, so a code gives at most one, from any number of
- * processes. Throws `LoginRefused` for a cancelled invite, a used code, an expired one (kept EXPIRED_CODE_KEPT_MS after
- * it expires; past that it reads as unknown), and for an unknown one or a person since removed; the message never
- * quotes the code.
+ * processes. Throws `LoginRefused` for a cancelled invite, a used code, an expired one (until the first code made
+ * EXPIRED_CODE_KEPT_MS or more after it expired deletes it, after which it reads as unknown), and for an unknown one or
+ * a person since removed; the message never quotes the code.
  */
 export const redeemLoginCode = (db: Db, code: string, now = Date.now()): string =>
   db.transaction((): string => {
