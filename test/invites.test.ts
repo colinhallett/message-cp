@@ -9,6 +9,9 @@ import { addPerson, registerAgent, removePerson, setPersonAdmin } from "../src/a
 import { OWNER_ACCOUNT, openDb, type AccountId, type Db } from "../src/db.js";
 import { startHttp, type HttpServer } from "../src/http.js";
 import {
+  COUNT_INVITES,
+  COUNT_UNUSED_LINKS,
+  EXPIRED_CODE_KEPT_MS,
   INVITE_TTL_MS,
   LOGIN_CODE_TTL_MS,
   LoginError,
@@ -225,8 +228,8 @@ describe("invites and login-link codes", () => {
       }
       return "redeemed";
     };
-    expect(refused(() => redeemLoginCode(db, link.code, now + LOGIN_CODE_TTL_MS))).toBe("invalid");
-    expect(refused(() => redeemLoginCode(db, invite.code, now + INVITE_TTL_MS))).toBe("invalid");
+    expect(refused(() => redeemLoginCode(db, link.code, now + LOGIN_CODE_TTL_MS))).toBe("expired");
+    expect(refused(() => redeemLoginCode(db, invite.code, now + INVITE_TTL_MS))).toBe("expired");
     const later = mkInvite(OWNER_ACCOUNT, "ben", now)!.invite;
     expect(refused(() => redeemLoginCode(db, later.code, now + INVITE_TTL_MS - 1))).toBe("redeemed");
   });
@@ -242,9 +245,13 @@ describe("the invite cap", () => {
     expect(() => mkInvite(OWNER_ACCOUNT, "ana")).toThrow(LoginError);
     expect(mkInvite(friend, "fay")).toMatchObject({ name: "fay" });
     expect(makeLoginCode(db, "owner", "ana")).toMatchObject({ person: "ana" });
-    // Expired invites stop counting, and are deleted when the next code is made.
-    expect(mkInvite(OWNER_ACCOUNT, "ana", Date.now() + INVITE_TTL_MS)).toMatchObject({ name: "ana" });
-    expect(db.prepare("SELECT count(*) FROM login_codes WHERE account_id = ? AND invite = 1").pluck().get(OWNER_ACCOUNT)).toBe(1);
+    // Expired invites stop counting, and are deleted once they have been kept EXPIRED_CODE_KEPT_MS.
+    const later = Date.now() + INVITE_TTL_MS;
+    const made = () => db.prepare("SELECT count(*) FROM login_codes WHERE account_id = ? AND invite = 1").pluck().get(OWNER_ACCOUNT);
+    expect(mkInvite(OWNER_ACCOUNT, "ana", later)).toMatchObject({ name: "ana" });
+    expect(made()).toBe(MAX_INVITES_PER_ACCOUNT + 1);
+    expect(mkInvite(OWNER_ACCOUNT, "ana", later + EXPIRED_CODE_KEPT_MS)).toMatchObject({ name: "ana" });
+    expect(made()).toBe(2);
   });
 
   it("leaves login-link's MAX_LOGIN_CODES counting only login-link codes", () => {
@@ -338,8 +345,8 @@ describe("DELETE /api/invites", () => {
 describe("invite ids", () => {
   it("never hands out an expired invite's id again, so a stale DELETE cannot cancel a later invite", async () => {
     addPerson(db, "owner", "ben");
-    const old = mkInvite(OWNER_ACCOUNT, "ben", Date.now() - INVITE_TTL_MS)!.invite;
-    // Making the next invite deletes the expired one, the highest row of the table.
+    const old = mkInvite(OWNER_ACCOUNT, "ben", Date.now() - INVITE_TTL_MS - EXPIRED_CODE_KEPT_MS)!.invite;
+    // Making the next invite deletes the one kept EXPIRED_CODE_KEPT_MS past expiry, the highest row of the table.
     const later = mkInvite(OWNER_ACCOUNT, "ben")!.invite;
     expect(codes().map((c) => c.id)).toEqual([later.id]);
     expect(later.id).toBeGreaterThan(old.id);
@@ -377,7 +384,7 @@ describe("invite ids", () => {
       { id: 4, code_hash: "a", expires_at: 10, used_at: null, invite: 0, created_at: null, cancelled_at: null },
       { id: 9, code_hash: "b", expires_at: 20, used_at: 15, invite: 0, created_at: null, cancelled_at: null },
     ]);
-    expect(indexes(reopened)).toEqual(["login_codes_by_expiry", "login_codes_by_person", "login_codes_invites", "login_codes_unused_links"]);
+    expect(indexes(reopened)).toEqual(["login_codes_by_expiry", "login_codes_by_person", "login_codes_invites", "login_codes_unused_links_by_expiry"]);
     // Both rows have expired: the next code deletes them and still takes a new id.
     addPerson(reopened, "owner", "boss", true);
     const boss = reopened.prepare("SELECT id FROM agents WHERE name = 'boss'").pluck().get() as number;
@@ -561,11 +568,7 @@ describe("the invite list's plan", () => {
 
   it("counts invites and login-link codes for the cap through their indexes, not by scanning the table", () => {
     const detail = (sql: string, ...p: unknown[]) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...p).map((r) => (r as { detail: string }).detail);
-    expect(detail("SELECT count(*) FROM login_codes WHERE invite = 1 AND account_id = ?", 1)).toEqual([
-      "SEARCH login_codes USING COVERING INDEX login_codes_invites (account_id=?)",
-    ]);
-    expect(detail("SELECT count(*) FROM login_codes WHERE invite = 0 AND used_at IS NULL")).toEqual([
-      "SEARCH login_codes USING COVERING INDEX login_codes_unused_links (used_at=?)",
-    ]);
+    expect(detail(COUNT_INVITES, 1, 0)).toEqual(["SEARCH login_codes USING INDEX login_codes_invites (account_id=?)"]);
+    expect(detail(COUNT_UNUSED_LINKS, 0)).toEqual(["SEARCH login_codes USING INDEX login_codes_unused_links_by_expiry (expires_at>?)"]);
   });
 });

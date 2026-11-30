@@ -622,8 +622,10 @@ function migrate(db: Db, path: string): void {
   rebuildDashboardSessions(db);
   // GET /api/invites pages an account's unused invites newest first, and storeCode counts its invites, through this.
   db.exec("CREATE INDEX IF NOT EXISTS login_codes_invites ON login_codes (account_id, used_at, id) WHERE invite = 1");
-  // storeCode counts the unused `login-link` codes through this, not by scanning invites.
-  db.exec("CREATE INDEX IF NOT EXISTS login_codes_unused_links ON login_codes (used_at) WHERE invite = 0 AND used_at IS NULL");
+  // storeCode counts the unexpired unused `login-link` codes through this, not by scanning invites or the expired codes
+  // it keeps. It replaces login_codes_unused_links, which could not skip the expired ones.
+  db.exec("DROP INDEX IF EXISTS login_codes_unused_links");
+  db.exec("CREATE INDEX IF NOT EXISTS login_codes_unused_links_by_expiry ON login_codes (expires_at) WHERE invite = 0 AND used_at IS NULL");
   rebuildMessages(db);
   db.exec(MESSAGES_REPLY_INDEXES);
   db.exec(DROP_REMOVED);
