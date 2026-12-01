@@ -5118,6 +5118,7 @@ describe("the page's posting", () => {
       await page.until(() => page.picker().length === 0);
       expect(page.elements["new-note"].textContent).toBe("colin is no longer a person in this account.");
       expect(page.elements["new-fields"].hidden).toBe(true);
+      expect(page.elements["new-as"].textContent).toBe("");
       expect(page.elements["new-open"].hidden).toBe(true);
       page.elements["new-to"].value = "bob";
       page.elements["new-form"].on.submit({ preventDefault() {} });

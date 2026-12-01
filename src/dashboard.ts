@@ -954,7 +954,8 @@ function ask(message) {
   composeSend.disabled = false;
   mentionable = [];
   statuses = new Map();
-  // The "New message" form goes with canPost, and its select and name with the names, so the next token never sees them.
+  // The "New message" form goes with canPost, and its To select and the person's name with the names, so the next token
+  // never sees them.
   showNewButton();
   toKey = "";
   newAs.textContent = "";
