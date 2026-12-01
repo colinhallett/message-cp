@@ -2384,8 +2384,6 @@ describe("the page's channels and messages", () => {
       const pairs = page.elements["pair-rows"];
       await page.until(() => page.scheduled() && pairs.children.length === 2 && !page.elements["new-message"].hidden);
       page.elements["new-message"].on.click();
-      page.elements["new-from"].value = "colin";
-      (page.elements["new-from"].on as Record<string, () => void>).change();
       page.elements["new-to"].value = "bob";
       (page.elements["new-form"].on as Record<string, (event: unknown) => void>).submit({ preventDefault() {} });
       expect(item(pairs.children[0])).toEqual(["bob ↔ colin", ""]);
@@ -4796,9 +4794,12 @@ describe("the page's posting", () => {
     // The sign-in POST oauth/signin is not a post; the approval page tests check it.
     // A pasted token's exchange for a session is not a post either.
     const posts = () => requests.filter((r) => r.method !== "GET" && r.url !== "oauth/signin" && r.url !== "/api/session");
-    // The people the page may post as, as "New message" offers them under From: a person token's person once
+    // The people the page may post as, as "New message" names them ("As colin"): a person token's person once
     // GET /api/agents lists them, and no one for any other token.
-    const picker = () => (elements["new-from"]?.children ?? []).map((o) => o.value).filter((v) => v !== "");
+    const picker = () => {
+      const text = elements["new-as"]?.textContent ?? "";
+      return text.startsWith("As ") ? [text.slice(3)] : [];
+    };
     return { elements, made, requests, store, documentOn, until, send, posts, picker, poll: timers.poll, scheduled: timers.scheduled, prevented: () => prevented };
   }
 
@@ -5012,10 +5013,8 @@ describe("the page's posting", () => {
     const ready = async (page: Awaited<ReturnType<typeof load>>) => {
       await page.until(() => page.picker().length > 0 && page.elements["rows"].children.length > 0 && !page.elements["new-message"].hidden);
     };
-    const start = (page: Awaited<ReturnType<typeof load>>, from: string, to: string) => {
+    const start = (page: Awaited<ReturnType<typeof load>>, to: string) => {
       page.elements["new-message"].on.click();
-      page.elements["new-from"].value = from;
-      page.elements["new-from"].on.change();
       page.elements["new-to"].value = to;
       let prevented = 0;
       page.elements["new-form"].on.submit({ preventDefault: () => prevented++ });
@@ -5049,7 +5048,6 @@ describe("the page's posting", () => {
         // Even a click by hand opens no form, and a submit opens and sends nothing.
         page.elements["new-message"].on.click();
         expect(page.elements["new-form"].hidden).toBe(true);
-        page.elements["new-from"].value = "colin";
         page.elements["new-to"].value = "bob";
         page.elements["new-form"].on.submit({ preventDefault() {} });
         expect(page.elements["log"].hidden).toBe(true);
@@ -5066,16 +5064,18 @@ describe("the page's posting", () => {
       expect(page.elements["new-message"].attributes["aria-expanded"]).toBe("true");
     });
 
-    it("offers the token's person as From and the account's agents and people as To, minus all and the From name without case", async () => {
+    it("names the token's person as text and offers the account's agents and people as To, minus all and that person without case", async () => {
       // The server reserves all and keeps names unique without case, so the answer is stubbed to hold them anyway.
       const agent = (name: string, person: boolean) => ({ name, bio: "x", person, online: false, lastSeen: new Date().toISOString(), unreadMessages: 0, unreadPosts: 0, unreadMentions: 0 });
       const body = JSON.stringify([agent("all", false), agent("bob", false), agent("Colin", false), agent("colin", true), agent("dana", true)]);
       const page = await load(colinToken(), (url) => (url.startsWith("/api/agents") ? { status: 200, body } : undefined));
       await page.until(() => page.picker().length === 1 && page.elements["rows"].children.length === 5 && !page.elements["new-message"].hidden);
+      let focused = 0;
+      page.elements["new-to"].focus = () => void focused++;
       page.elements["new-message"].on.click();
-      // Only the token's person, already chosen, though dana is a person too.
-      expect(options(page.elements["new-from"])).toEqual([["colin", "colin"]]);
-      expect(page.elements["new-from"].value).toBe("colin");
+      // Only the token's person, though dana is a person too, and as text: there is no choice to make. The focus goes to To.
+      expect(page.elements["new-as"].textContent).toBe("As colin");
+      expect(focused).toBe(1);
       const names = (select: Stub) => options(select).map(([value]) => value).sort();
       expect(names(page.elements["new-to"])).toEqual(["bob", "dana"]);
       expect(options(page.elements["new-to"])).toContainEqual(["dana", "dana (person)"]);
@@ -5089,15 +5089,15 @@ describe("the page's posting", () => {
       for (const stub of page.made) expect(stub.html).toEqual([]);
     });
 
-    it("asks for a new choice, never another name, when the chosen From or To leaves the list while the form is open", async () => {
+    it("asks for a new choice, never another name, when the chosen To or the person leaves the list while the form is open", async () => {
       // The answer to GET /api/agents is stubbed, so a name can leave it between polls.
       const agent = (name: string, person: boolean) => ({ name, bio: "x", person, online: false, lastSeen: new Date().toISOString(), unreadMessages: 0, unreadPosts: 0, unreadMentions: 0 });
       let listed = [agent("bob", false), agent("zed", false), agent("colin", true), agent("dana", true)];
       const page = await load(colinToken(), (url) => (url.startsWith("/api/agents") ? { status: 200, body: JSON.stringify(listed) } : undefined));
       await page.until(() => page.picker().length === 1 && page.elements["rows"].children.length === 4 && !page.elements["new-message"].hidden);
       page.elements["new-message"].on.click();
-      // From starts at the token's person, and To at its empty first option.
-      expect(page.elements["new-from"].value).toBe("colin");
+      // The form names the token's person, and To starts at its empty first option.
+      expect(page.elements["new-as"].textContent).toBe("As colin");
       expect(page.elements["new-to"].children[0].value).toBe("");
       expect(page.elements["new-to"].value).toBe("");
       page.elements["new-to"].value = "zed";
@@ -5107,16 +5107,19 @@ describe("the page's posting", () => {
       await page.until(() => page.elements["rows"].children.length === 3);
       expect(options(page.elements["new-to"]).map(([value]) => value).sort()).toEqual(["bob", "dana"]);
       expect(page.elements["new-to"].value).toBe("");
-      expect(page.elements["new-from"].value).toBe("colin");
+      expect(page.elements["new-as"].textContent).toBe("As colin");
       page.elements["new-form"].on.submit({ preventDefault() {} });
       expect(page.elements["log"].hidden).toBe(true);
       expect(page.elements["new-form"].hidden).toBe(false);
       expect(page.elements["pair-rows"].children).toEqual([]);
-      // colin leaves the list: From asks again rather than taking dana, so even a To still listed opens nothing.
+      // colin leaves the list: the form says so and never takes dana, so even a To still listed opens nothing.
       listed = listed.filter((a) => a.name !== "colin");
       await page.poll();
       await page.until(() => page.picker().length === 0);
-      expect(page.elements["new-from"].value).toBe("");
+      expect(page.elements["new-note"].textContent).toBe("colin is no longer a person in this account.");
+      expect(page.elements["new-fields"].hidden).toBe(true);
+      expect(page.elements["new-as"].textContent).toBe("");
+      expect(page.elements["new-open"].hidden).toBe(true);
       page.elements["new-to"].value = "bob";
       page.elements["new-form"].on.submit({ preventDefault() {} });
       expect(page.elements["log"].hidden).toBe(true);
@@ -5133,7 +5136,7 @@ describe("the page's posting", () => {
       const page = await load(colinToken());
       await ready(page);
       await page.until(() => page.elements["pair-rows"].children.length === 1);
-      start(page, "colin", "zed");
+      start(page, "zed");
       expect(page.elements["pair-rows"].children.map(label)).toEqual(["colin ↔ zed", "bob ↔ zed"]);
       sendMessage(db, OWNER_ACCOUNT, "bob", "zed", "two");
       sendMessage(db, OWNER_ACCOUNT, "zed", "bob", "three");
@@ -5158,7 +5161,7 @@ describe("the page's posting", () => {
       const page = await load(colinToken());
       await ready(page);
       await page.until(() => page.elements["pair-rows"].children.length === 1);
-      expect(start(page, "colin", "zed")).toBe(1);
+      expect(start(page, "zed")).toBe(1);
       // The pair is listed first with a count of 0 and no badge, marked open, and opens as one chosen in the sidebar does.
       const pairs = page.elements["pair-rows"];
       expect(pairs.children.map(label)).toEqual(["colin ↔ zed", "bob ↔ zed"]);
@@ -5196,22 +5199,16 @@ describe("the page's posting", () => {
       const page = await load(colinToken());
       await ready(page);
       await page.until(() => page.elements["pair-rows"].children.length === 1);
-      start(page, "colin", "bob");
+      start(page, "bob");
       expect(page.elements["log-title"].textContent).toBe("bob ↔ colin");
       expect(entries(page.elements["post-rows"])).toEqual([["bob", "hi colin"]]);
       expect(page.elements["log-note"].textContent).toBe("");
       expect(page.elements["pair-rows"].children.map(label)).toEqual(["bob ↔ colin"]);
       expect(page.elements["compose-label"].textContent).toBe("Reply to bob as colin");
-      // A From that is not a person, or a To that is all, the From name or unknown, opens nothing.
-      for (const [from, to] of [
-        ["bob", "colin"],
-        ["colin", "all"],
-        ["colin", "colin"],
-        ["colin", "nobody"],
-      ]) {
+      // A To that is all, the token's person or unknown opens nothing.
+      for (const to of ["all", "colin", "Colin", "nobody"]) {
         page.elements["close-log"].on.click();
         page.elements["new-message"].on.click();
-        page.elements["new-from"].value = from;
         page.elements["new-to"].value = to;
         page.elements["new-form"].on.submit({ preventDefault() {} });
         expect(page.elements["log"].hidden).toBe(true);
@@ -5240,13 +5237,13 @@ describe("the page's posting", () => {
       registerAgent(db, OWNER_ACCOUNT, "zed", "x");
       await page.poll();
       await page.until(() => page.elements["rows"].children.length === 3);
-      start(page, "colin", "zed");
+      start(page, "zed");
       expect(page.elements["pair-rows"].children.map(label)).toEqual(["colin ↔ zed", "bob ↔ colin"]);
       // A second empty pair, started later, is listed above the first.
       registerAgent(db, OWNER_ACCOUNT, "yan", "x");
       await page.poll();
       await page.until(() => page.elements["rows"].children.length === 4);
-      start(page, "colin", "yan");
+      start(page, "yan");
       expect(page.elements["pair-rows"].children.map(label)).toEqual(["colin ↔ yan", "colin ↔ zed", "bob ↔ colin"]);
       // Escape on the button closes an open form too.
       page.elements["new-message"].on.click();
@@ -5256,7 +5253,7 @@ describe("the page's posting", () => {
       page.elements["forget"].on.click();
       expect(form.hidden).toBe(true);
       expect(page.elements["new-message"].hidden).toBe(true);
-      expect(page.elements["new-from"].children).toEqual([]);
+      expect(page.elements["new-as"].textContent).toBe("");
       expect(page.elements["new-to"].children).toEqual([]);
       expect(page.elements["pair-rows"].children).toEqual([]);
       expect(page.elements["new-note"].textContent).toBe("");
@@ -5277,9 +5274,8 @@ describe("the page's posting", () => {
       );
     };
     // Opens the form, fills it and submits it, returning how many times the submit's default was prevented.
-    const create = (page: Awaited<ReturnType<typeof load>>, from: string, name: string, body: string) => {
+    const create = (page: Awaited<ReturnType<typeof load>>, name: string, body: string) => {
       if (page.elements["channel-form"].hidden) page.elements["new-channel"].on.click();
-      page.elements["channel-from"].value = from;
       page.elements["channel-name"].value = name;
       page.elements["channel-body"].value = body;
       let prevented = 0;
@@ -5294,7 +5290,8 @@ describe("the page's posting", () => {
         /<div class="section-head">\s*<h2>Channels<\/h2>\s*<button id="new-channel" type="button" aria-expanded="false" aria-controls="channel-form" hidden>New channel<\/button>\s*<\/div>\s*<form id="channel-form" aria-label="New channel" hidden>[\s\S]*?<\/form>\s*<ul id="channel-rows">/,
       );
       const form = /<form id="channel-form"[\s\S]*?<\/form>/.exec(html)![0];
-      expect(form).toMatch(/<select id="channel-from">/);
+      expect(form).toMatch(/<p id="channel-as"><\/p>/);
+      expect(form).not.toMatch(/<select/);
       expect(form).toMatch(/<input id="channel-name"[^>]*maxlength="32"/);
       expect(form).toMatch(/<textarea id="channel-body"/);
       expect(html).not.toMatch(/ style=|\.style\s*[.=[]/);
@@ -5318,7 +5315,6 @@ describe("the page's posting", () => {
         // Even a click and a submit by hand open and send nothing.
         page.elements["new-channel"].on.click();
         expect(page.elements["channel-form"].hidden).toBe(true);
-        page.elements["channel-from"].value = "colin";
         page.elements["channel-name"].value = "fresh";
         page.elements["channel-body"].value = "should not go";
         page.elements["channel-form"].on.submit({ preventDefault() {} });
@@ -5331,15 +5327,18 @@ describe("the page's posting", () => {
       page.elements["new-channel"].on.click();
       expect(page.elements["channel-form"].hidden).toBe(false);
       expect(page.elements["new-channel"].attributes["aria-expanded"]).toBe("true");
-      expect(page.elements["channel-from"].children.filter((o) => o.value !== "").map((o) => o.textContent)).toEqual(["colin"]);
+      expect(page.elements["channel-as"].textContent).toBe("As colin");
     });
 
-    it("starts From at the token's person, and says they are gone when GET /api/agents no longer lists them", async () => {
+    it("names the token's person with the focus on Name, and says they are gone when GET /api/agents no longer lists them", async () => {
       seed();
       const page = await load(colinToken());
       await ready(page);
+      let focused = 0;
+      page.elements["channel-name"].focus = () => void focused++;
       page.elements["new-channel"].on.click();
-      expect(page.elements["channel-from"].value).toBe("colin");
+      expect(page.elements["channel-as"].textContent).toBe("As colin");
+      expect(focused).toBe(1);
       const empty = await load(colinToken(), (url) => (url.startsWith("/api/agents") ? { status: 200, body: "[]" } : undefined));
       await empty.until(() => empty.elements["channel-rows"].children.length === 1 && !empty.elements["new-channel"].hidden);
       empty.elements["new-channel"].on.click();
@@ -5348,24 +5347,20 @@ describe("the page's posting", () => {
       expect(empty.elements["channel-create"].hidden).toBe(true);
     });
 
-    it("sends nothing and says why for a bad name, an existing name in another case, a non-person, another person and a blank post", async () => {
+    it("sends nothing and says why for a bad name, an existing name in another case and a blank post", async () => {
       seed();
-      addPerson(db, "owner", "dana");
       const page = await load(colinToken());
       await ready(page);
       const note = () => page.elements["channel-note"].textContent;
-      for (const [from, name, body, says] of [
-        ["colin", "has space", "hi", "1 to 32"],
-        ["colin", "", "hi", "1 to 32"],
-        ["colin", "x".repeat(33), "hi", "1 to 32"],
-        ["colin", "BUILD", "hi", "already exists"],
-        ["bob", "fresh", "hi", "From"],
-        ["dana", "fresh", "hi", "From"],
-        ["", "fresh", "hi", "From"],
-        ["colin", "fresh", " \n\t", "first post"],
-        ["colin", "fresh", "😀".repeat(MAX_BODY_LENGTH + 1), String(MAX_BODY_LENGTH)],
+      for (const [name, body, says] of [
+        ["has space", "hi", "1 to 32"],
+        ["", "hi", "1 to 32"],
+        ["x".repeat(33), "hi", "1 to 32"],
+        ["BUILD", "hi", "already exists"],
+        ["fresh", " \n\t", "first post"],
+        ["fresh", "😀".repeat(MAX_BODY_LENGTH + 1), String(MAX_BODY_LENGTH)],
       ]) {
-        expect(create(page, from, name, body)).toBe(1);
+        expect(create(page, name, body)).toBe(1);
         expect(note()).toContain(says);
         // The text stays, so the reader can correct it.
         expect(page.elements["channel-name"].value).toBe(name);
@@ -5384,7 +5379,7 @@ describe("the page's posting", () => {
       const token = colinToken();
       const page = await load(token, (url, method) => (url === "/api/post" && method === "POST" ? { hold } : undefined));
       await ready(page);
-      expect(create(page, "colin", "fresh", "first <b>post</b>")).toBe(1);
+      expect(create(page, "fresh", "first <b>post</b>")).toBe(1);
       expect(page.elements["channel-create"].disabled).toBe(true);
       // A second submit while the first is in flight sends nothing.
       page.elements["channel-form"].on.submit({ preventDefault() {} });
@@ -5411,7 +5406,7 @@ describe("the page's posting", () => {
       expect(row.children[0].className).toBe("item current");
       expect(db.prepare("SELECT sender, body FROM channel_posts ORDER BY id DESC LIMIT 1").get()).toEqual({ sender: "colin", body: "first <b>post</b>" });
       // The same name in another case is now refused, so nothing more is posted.
-      create(page, "colin", "FRESH", "again");
+      create(page, "FRESH", "again");
       expect(page.elements["channel-note"].textContent).toContain("already exists");
       expect(page.posts()).toHaveLength(1);
       for (const stub of page.made) expect(stub.html).toEqual([]);
@@ -5423,7 +5418,7 @@ describe("the page's posting", () => {
       const page = await load(colinToken(), (url, method) => (url === "/api/post" && method === "POST" ? answer : undefined));
       await ready(page);
       const note = () => page.elements["channel-note"].textContent;
-      create(page, "colin", "fresh", "first");
+      create(page, "fresh", "first");
       await page.until(() => note() === "Channel names are reserved");
       for (const [status, says] of [
         [403, "(403)"],
@@ -5432,11 +5427,11 @@ describe("the page's posting", () => {
         [503, "(503)"],
       ] as const) {
         answer = { status };
-        create(page, "colin", "fresh", "first");
+        create(page, "fresh", "first");
         await page.until(() => note().includes(says));
       }
       answer = { lose: true };
-      create(page, "colin", "fresh", "first");
+      create(page, "fresh", "first");
       await page.until(() => note().includes("check the channel list"));
       expect(page.elements["channel-name"].value).toBe("fresh");
       expect(page.elements["channel-body"].value).toBe("first");
@@ -5445,7 +5440,7 @@ describe("the page's posting", () => {
       answer = { status: 401 };
       // The lost post was stored, so the poll it started lists fresh: use another name.
       await page.until(() => page.elements["channel-rows"].children.length === 2);
-      create(page, "colin", "other", "first");
+      create(page, "other", "first");
       await page.until(() => !page.elements["login"].hidden);
       expect(page.elements["channel-form"].hidden).toBe(true);
       expect(page.elements["channel-name"].value).toBe("");
@@ -5458,7 +5453,7 @@ describe("the page's posting", () => {
       const hold = new Promise<void>((resolve) => (release = resolve));
       const page = await load(colinToken(), (url, method) => (url === "/api/post" && method === "POST" ? { hold } : undefined));
       await ready(page);
-      create(page, "colin", "fresh", "first");
+      create(page, "fresh", "first");
       page.elements["forget"].on.click();
       release();
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -5473,7 +5468,7 @@ describe("the page's posting", () => {
       await ready(page);
       // Another dashboard creates Fresh after this page read the channel list, so the page cannot refuse it.
       post(db, OWNER_ACCOUNT, { ...identityOf(db, OWNER_ACCOUNT, "bob")!, name: "bob" }, "Fresh", "first elsewhere");
-      create(page, "colin", "fresh", "mine");
+      create(page, "fresh", "mine");
       await page.until(() => page.elements["log"].hidden === false);
       expect(page.elements["log-title"].textContent).toBe("Fresh");
       expect(page.elements["compose-label"].textContent).toBe("Post in #Fresh as colin");
@@ -5485,7 +5480,7 @@ describe("the page's posting", () => {
       const hold = new Promise<void>((resolve) => (release = resolve));
       const page = await load(colinToken(), (url, method) => (url === "/api/post" && method === "POST" ? { hold } : undefined));
       await ready(page);
-      create(page, "colin", "fresh", "first");
+      create(page, "fresh", "first");
       page.elements["channel-cancel"].on.click();
       release();
       await page.until(() => page.elements["channel-create"].disabled === false);
@@ -5493,7 +5488,7 @@ describe("the page's posting", () => {
       expect(page.elements["channel-form"].hidden).toBe(true);
       expect(page.elements["as-note"].textContent).toBe("");
       // The post was stored, so the name is refused from now on.
-      create(page, "colin", "fresh", "again");
+      create(page, "fresh", "again");
       expect(page.elements["channel-note"].textContent).toContain("already exists");
       expect(page.posts()).toHaveLength(1);
     });
@@ -5502,9 +5497,9 @@ describe("the page's posting", () => {
       seed();
       const page = await load(colinToken(), (url, method) => (url === "/api/post" && method === "POST" ? { lose: true } : undefined));
       await ready(page);
-      create(page, "colin", "fresh", "first");
+      create(page, "fresh", "first");
       await page.until(() => page.elements["channel-note"].textContent.includes("check the channel list"));
-      create(page, "colin", "FRESH", "first");
+      create(page, "FRESH", "first");
       expect(page.elements["channel-note"].textContent).toContain("already exists");
       // A channel list read before the lost post was stored leaves fresh out, and the name is still refused.
       await page.until(() => page.elements["channel-rows"].children.length === 2);
@@ -5515,7 +5510,7 @@ describe("the page's posting", () => {
       // Opening a channel starts a fresh poll, whatever poll or timer is left from before.
       open(page.elements["channel-rows"], "build");
       await page.until(() => page.elements["channel-rows"].children.length === 1);
-      create(page, "colin", "fresh", "first");
+      create(page, "fresh", "first");
       expect(page.elements["channel-note"].textContent).toContain("already exists");
       expect(page.posts()).toHaveLength(1);
     });
@@ -5547,15 +5542,15 @@ describe("the page's posting", () => {
       page.elements["new-channel"].on.click();
       expect(form.hidden).toBe(false);
       expect(page.elements["new-form"].hidden).toBe(true);
-      // ask() closes the form and clears its select, note and text.
+      // ask() closes the form and clears its name, note and text.
       page.elements["channel-name"].value = "typed";
       page.elements["channel-body"].value = "typed text";
-      create(page, "colin", "bad name", "x");
+      create(page, "bad name", "x");
       expect(page.elements["channel-note"].textContent).not.toBe("");
       page.elements["forget"].on.click();
       expect(form.hidden).toBe(true);
       expect(page.elements["new-channel"].hidden).toBe(true);
-      expect(page.elements["channel-from"].children).toEqual([]);
+      expect(page.elements["channel-as"].textContent).toBe("");
       expect(page.elements["channel-note"].textContent).toBe("");
       expect(page.elements["channel-name"].value).toBe("");
       expect(page.elements["channel-body"].value).toBe("");
@@ -6532,7 +6527,7 @@ describe("the page's posting", () => {
     };
     const ready = async (page: Awaited<ReturnType<typeof load>>) => {
       await page.until(
-        () => !page.elements["new-message"].hidden && page.elements["new-from"].children.length > 0 && page.elements["pair-rows"].children.length === 2,
+        () => !page.elements["new-message"].hidden && page.picker().length > 0 && page.elements["pair-rows"].children.length === 2,
       );
     };
     const names = (select: Stub) => select.children.map((o) => o.value);
@@ -6579,35 +6574,27 @@ describe("the page's posting", () => {
       for (const stub of page.made) expect(stub.html).toEqual([]);
     });
 
-    it("offers only the token's person, already chosen, under From in New message and New channel", async () => {
+    it("names only the token's person, as text, in New message and New channel, and sends and posts as them", async () => {
       seedPeople();
       const page = await load(maria);
       await ready(page);
+      const focused: string[] = [];
+      for (const id of ["new-to", "channel-name"]) page.elements[id].focus = () => void focused.push(id);
       page.elements["new-message"].on.click();
-      expect(names(page.elements["new-from"])).toEqual(["maria"]);
-      expect(page.elements["new-from"].value).toBe("maria");
-      // Choosing another by hand opens nothing.
-      page.elements["new-from"].value = "dana";
-      page.elements["new-to"].value = "bob";
-      page.elements["new-form"].on.submit({ preventDefault() {} });
-      expect(page.elements["log"].hidden).toBe(true);
-      page.elements["new-from"].value = "maria";
-      page.elements["new-from"].on.change();
+      expect(page.elements["new-as"].textContent).toBe("As maria");
+      expect(focused).toEqual(["new-to"]);
+      // To offers dana, another person, but never maria herself.
+      expect(names(page.elements["new-to"])).toContain("dana");
+      expect(names(page.elements["new-to"])).not.toContain("maria");
       page.elements["new-to"].value = "dana";
       page.elements["new-form"].on.submit({ preventDefault() {} });
       expect(page.elements["log-title"].textContent).toBe("dana ↔ maria");
       expect(page.elements["compose-label"].textContent).toBe("Reply to dana as maria");
       page.elements["new-channel"].on.click();
-      expect(names(page.elements["channel-from"])).toEqual(["maria"]);
-      expect(page.elements["channel-from"].value).toBe("maria");
-      // Another person set by hand under From is refused before anything is sent.
-      page.elements["channel-from"].value = "dana";
+      expect(page.elements["channel-as"].textContent).toBe("As maria");
+      expect(focused).toEqual(["new-to", "channel-name"]);
       page.elements["channel-name"].value = "launch";
       page.elements["channel-body"].value = "first";
-      page.elements["channel-form"].on.submit({ preventDefault() {} });
-      expect(page.elements["channel-note"].textContent).toBe("Choose who you are under From.");
-      expect(page.posts()).toEqual([]);
-      page.elements["channel-from"].value = "maria";
       page.elements["channel-form"].on.submit({ preventDefault() {} });
       await page.until(() => page.elements["log-title"].textContent === "launch");
       expect(page.posts().map((r) => JSON.parse(r.body!))).toEqual([{ as: "maria", channel: "launch", body: "first" }]);
@@ -6634,6 +6621,13 @@ describe("the page's posting", () => {
       unlisted.elements["new-message"].on.click();
       expect(unlisted.elements["new-note"].textContent).toBe("maria is no longer a person in this account.");
       expect(unlisted.elements["new-fields"].hidden).toBe(true);
+      expect(unlisted.elements["new-open"].hidden).toBe(true);
+      expect(unlisted.elements["new-as"].textContent).toBe("");
+      unlisted.elements["new-channel"].on.click();
+      expect(unlisted.elements["channel-note"].textContent).toBe("maria is no longer a person in this account.");
+      expect(unlisted.elements["channel-fields"].hidden).toBe(true);
+      expect(unlisted.elements["channel-create"].hidden).toBe(true);
+      expect(unlisted.elements["channel-as"].textContent).toBe("");
       unlisted.send("should not go");
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(unlisted.posts()).toEqual([]);
@@ -6652,7 +6646,8 @@ describe("the page's posting", () => {
       await page.until(() => page.elements["pair-rows"].children.length === 2 && page.scheduled());
       expect(page.elements["new-message"].hidden).toBe(true);
       page.elements["new-message"].on.click();
-      expect(names(page.elements["new-from"])).toEqual([]);
+      expect(page.elements["new-form"].hidden).toBe(true);
+      expect(page.elements["new-as"].textContent).toBe("");
       open(page.elements["pair-rows"], "bob ↔ maria");
       await page.until(() => !page.elements["delete-pair"].hidden);
       expect(page.elements["compose"].hidden).toBe(true);

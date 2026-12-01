@@ -195,6 +195,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 #new-form select, #channel-form select, #channel-form input, #channel-form textarea { padding: var(--s1); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
 #channel-form textarea { resize: vertical; }
 #new-fields, #channel-fields { display: flex; flex-direction: column; gap: var(--s1); }
+#new-as, #channel-as { margin: 0; }
 #new-note, #channel-note { margin: 0; }
 .actions { display: flex; gap: var(--s2); margin-top: var(--s1); }
 #sidebar { grid-area: side; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--border); }
@@ -500,14 +501,14 @@ const newButton = document.getElementById("new-message");
 const newForm = document.getElementById("new-form");
 const newNote = document.getElementById("new-note");
 const newFields = document.getElementById("new-fields");
-const newFrom = document.getElementById("new-from");
+const newAs = document.getElementById("new-as");
 const newTo = document.getElementById("new-to");
 const newOpen = document.getElementById("new-open");
 const channelButton = document.getElementById("new-channel");
 const channelForm = document.getElementById("channel-form");
 const channelNote = document.getElementById("channel-note");
 const channelFields = document.getElementById("channel-fields");
-const channelFrom = document.getElementById("channel-from");
+const channelAs = document.getElementById("channel-as");
 const channelName = document.getElementById("channel-name");
 const channelBody = document.getElementById("channel-body");
 const channelCreate = document.getElementById("channel-create");
@@ -757,12 +758,9 @@ let offered = [];
 let highlighted = 0;
 let typedFrom = 0;
 let typedTo = 0;
-// The lists the "New message" form's From and To selects were last built from, so a poll rebuilds a select only when
-// its list changes and never closes it under the reader.
-let fromKey = "";
+// The list the "New message" form's To select was last built from, so a poll rebuilds it only when its list changes and
+// never closes it under the reader.
 let toKey = "";
-// The list the "New channel" form's From select was last built from, as fromKey is for "New message".
-let channelFromKey = "";
 // The names of the channels the sidebar last listed, in lower case, or undefined until GET /api/channels has answered
 // for this token. Channel names are unique without case, so "New channel" refuses one of these rather than posting in it.
 let channelNames;
@@ -956,20 +954,19 @@ function ask(message) {
   composeSend.disabled = false;
   mentionable = [];
   statuses = new Map();
-  // The "New message" form goes with canPost, and its selects with the names, so the next token never sees them.
+  // The "New message" form goes with canPost, and its To select and the person's name with the names, so the next token
+  // never sees them.
   showNewButton();
-  fromKey = "";
   toKey = "";
-  newFrom.replaceChildren();
+  newAs.textContent = "";
   newTo.replaceChildren();
   newNote.textContent = "";
   newFields.hidden = false;
   newOpen.hidden = false;
-  // So do the "New channel" form, its select, its note and its text, and the channel names it compared against.
-  channelFromKey = "";
+  // So do the "New channel" form, its name, its note and its text, and the channel names it compared against.
   channelNames = undefined;
   channelsSent = new Set();
-  channelFrom.replaceChildren();
+  channelAs.textContent = "";
   channelName.value = "";
   channelBody.value = "";
   channelNote.textContent = "";
@@ -1319,10 +1316,9 @@ tokenForm.addEventListener("submit", (event) => {
 document.getElementById("token-copy").addEventListener("click", () => copyToken());
 signinYes.addEventListener("click", () => endSignin());
 document.getElementById("signin-no").addEventListener("click", () => closeEndSignin(true));
-newFrom.addEventListener("change", () => fillNew());
 newForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  startPair(newFrom.value, newTo.value);
+  startPair(newTo.value);
 });
 compose.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -3132,12 +3128,7 @@ function openNew() {
   newForm.hidden = false;
   newButton.setAttribute("aria-expanded", "true");
   fillNew();
-  // The From select starts at the token's person while they are listed.
-  if (person !== undefined && senders()?.includes(person)) {
-    newFrom.value = person;
-    fillNew();
-  }
-  if (!newFields.hidden) (person !== undefined ? newTo : newFrom).focus();
+  if (!newFields.hidden) newTo.focus();
 }
 
 // Closes the "New message" form, giving the focus back to its button when the reader closed it.
@@ -3148,11 +3139,11 @@ function closeNew(refocus) {
   if (refocus) newButton.focus();
 }
 
-// Builds the "New message" form's selects from the last GET /api/agents, for a person token only: From lists its person,
-// already chosen, while senders gives them, and To the account's agents and people, each person marked as one, without
-// "all" or the From name, compared without case. Each select keeps its choice while that name is still listed, and is
-// rebuilt only when its list changes. When the chosen name goes, the select falls back to its empty first option (for
-// From, its form says the person is gone) rather than another name, so a refresh never retargets it.
+// Fills the "New message" form from the last GET /api/agents, for a person token only: it names the token's person, who
+// the conversation is from, and its To select lists the account's agents and people, each person marked as one, without
+// "all" or that person, compared without case. When senders no longer gives the person, the form says they are gone
+// instead. To keeps its choice while that name is still listed, and is rebuilt only when its list changes. When the
+// chosen name goes, it falls back to its empty first option rather than another name, so a refresh never retargets it.
 function fillNew() {
   // Only a person token opens the form; ask() has emptied it for any other.
   if (!canPost) return;
@@ -3162,14 +3153,8 @@ function fillNew() {
   newNote.textContent = none ? noSenders() : "";
   newFields.hidden = none;
   newOpen.hidden = none;
-  const fromNow = JSON.stringify([me ?? null, known]);
-  if (fromNow !== fromKey) {
-    fromKey = fromNow;
-    const chosen = newFrom.value;
-    newFrom.replaceChildren(...fromOptions(known));
-    newFrom.value = known.includes(chosen) ? chosen : me !== undefined && known.includes(me) ? me : "";
-  }
-  const from = known.includes(newFrom.value) ? newFrom.value.toLowerCase() : undefined;
+  newAs.textContent = known.includes(me) ? "As " + me : "";
+  const from = known.includes(me) ? me.toLowerCase() : undefined;
   const to = mentionable.filter((n) => {
     const lower = n.name.toLowerCase();
     return lower !== "all" && lower !== from;
@@ -3195,9 +3180,7 @@ function openChannelForm() {
   channelForm.hidden = false;
   channelButton.setAttribute("aria-expanded", "true");
   fillChannel();
-  // From starts at the token's person while they are listed, as in "New message".
-  if (person !== undefined && senders()?.includes(person)) channelFrom.value = person;
-  if (!channelFields.hidden) (channelFrom.value !== "" ? channelName : channelFrom).focus();
+  if (!channelFields.hidden) channelName.focus();
 }
 
 // Closes the "New channel" form, keeping what was typed in it, and gives the focus back to its button when the reader
@@ -3210,8 +3193,8 @@ function closeChannelForm(refocus) {
   if (refocus) channelButton.focus();
 }
 
-// Builds the "New channel" form's From select from the token's person, as fillNew builds "New message"'s, or says the
-// person is gone when GET /api/agents no longer lists them. A note left by a submit stays until the next submit.
+// Names the token's person in the "New channel" form, as fillNew does in "New message"'s, or says the person is gone
+// when GET /api/agents no longer lists them. A note left by a submit stays until the next submit.
 function fillChannel() {
   if (!canPost) return;
   const listed = senders();
@@ -3222,25 +3205,7 @@ function fillChannel() {
   else if (channelNote.textContent === empty) channelNote.textContent = "";
   channelFields.hidden = none;
   channelCreate.hidden = none;
-  const fromNow = JSON.stringify([me ?? null, known]);
-  if (fromNow !== channelFromKey) {
-    channelFromKey = fromNow;
-    const chosen = channelFrom.value;
-    channelFrom.replaceChildren(...fromOptions(known));
-    channelFrom.value = known.includes(chosen) ? chosen : me !== undefined && known.includes(me) ? me : "";
-  }
-}
-
-// A From select's options: the token's person while they are listed, so there is nothing else to choose, else only the
-// empty "Choose a person".
-function fromOptions(known) {
-  const options = known.map((name) => {
-    const option = document.createElement("option");
-    option.value = name;
-    option.textContent = name;
-    return option;
-  });
-  return me !== undefined && known.length > 0 ? options : [choose("Choose a person"), ...options];
+  channelAs.textContent = known.includes(me) ? "As " + me : "";
 }
 
 // Why the "New channel" form cannot create a channel from what it holds, or undefined if it can.
@@ -3248,14 +3213,15 @@ function channelProblem(from, name, body) {
   if (!CHANNEL_NAME.test(name)) return "A channel name is 1 to 32 letters, digits, - or _.";
   if (channelNames === undefined) return "The channel list has not loaded yet. Try again in a moment.";
   if (channelNames.includes(name.toLowerCase()) || channelsSent.has(name.toLowerCase())) return "#" + name + " already exists. Open it from the channel list to post in it.";
-  if (!senders()?.includes(from)) return "Choose who you are under From.";
+  if (senders() === undefined) return "The people list has not loaded yet. Try again in a moment.";
+  if (!senders().includes(from)) return noSenders();
   if (body.trim() === "") return "Write a first post.";
   // The server counts characters as code points, as send() does.
   if ([...body].length > ${MAX_BODY_LENGTH}) return "The first post is longer than ${MAX_BODY_LENGTH} characters.";
   return undefined;
 }
 
-// Creates a channel by posting its first post with POST /api/post as the chosen person, then opens it as choosing it
+// Creates a channel by posting its first post with POST /api/post as the token's person, then opens it as choosing it
 // in the sidebar does, under the name the server stored it as, posting there as that person. Nothing is sent
 // unless channelProblem finds nothing, and Create stays disabled while the request is in flight. A 200 that comes after
 // the form was closed opens nothing. Any other answer keeps the text and says why in the form's note; with no answer the
@@ -3266,7 +3232,7 @@ async function createChannel() {
   if (!token) return ask();
   const tokenGen = tokenGeneration;
   if (!canPost || channelForm.hidden || creating === tokenGen) return;
-  const from = channelFrom.value;
+  const from = me;
   const name = channelName.value;
   const body = channelBody.value;
   const problem = channelProblem(from, name, body);
@@ -3340,7 +3306,7 @@ async function createChannel() {
   }
 }
 
-// The empty first option of a "New message" select, chosen while no listed name is, so startPair opens nothing.
+// The empty first option of a select, chosen while no listed name is, so its form acts on no one.
 function choose(text) {
   const option = document.createElement("option");
   option.value = "";
@@ -3348,11 +3314,12 @@ function choose(text) {
   return option;
 }
 
-// Opens the pair of from and to as a conversation, as choosing it in the sidebar does, with from chosen as the person
-// the page posts as. A pair with no messages yet is added to the sidebar first, with no badge, under the key
-// pairKey gives its messages, so the first one lands in it. Only a person of the account is ever chosen, and only a
-// name the form offers is ever opened with them.
-function startPair(from, to) {
+// Opens the pair of the token's person and to as a conversation, as choosing it in the sidebar does, with that person
+// as the one the page posts as. A pair with no messages yet is added to the sidebar first, with no badge, under the key
+// pairKey gives its messages, so the first one lands in it. Nothing opens while GET /api/agents does not list the
+// person, and only a name the form offers is ever opened with them.
+function startPair(to) {
+  const from = me;
   if (!canPost || !senders()?.includes(from)) return;
   const offeredTo = mentionable.some((n) => n.name === to);
   if (!offeredTo || to.toLowerCase() === "all" || to.toLowerCase() === from.toLowerCase()) return;
@@ -5141,8 +5108,7 @@ export const DASHBOARD_HTML = `<!doctype html>
 <form id="channel-form" aria-label="New channel" hidden>
 <p id="channel-note" class="note" role="status"></p>
 <div id="channel-fields">
-<label for="channel-from">From</label>
-<select id="channel-from"></select>
+<p id="channel-as"></p>
 <label for="channel-name">Name</label>
 <input id="channel-name" type="text" maxlength="32" autocomplete="off" spellcheck="false">
 <label for="channel-body">First post</label>
@@ -5161,8 +5127,7 @@ export const DASHBOARD_HTML = `<!doctype html>
 <form id="new-form" aria-label="New message" hidden>
 <p id="new-note" class="note"></p>
 <div id="new-fields">
-<label for="new-from">From</label>
-<select id="new-from"></select>
+<p id="new-as"></p>
 <label for="new-to">To</label>
 <select id="new-to"></select>
 </div>
