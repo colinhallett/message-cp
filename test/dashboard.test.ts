@@ -9193,14 +9193,24 @@ describe("the page's invites", () => {
         await page.until(() => makeNote(page) !== "" && makeNote(page) !== "Making a token…");
         expect(makeNote(page)).toBe(
           "A token may have been made, but this page cannot show it." +
-            " The new agent scribe may have been made with it, so its name stays taken until the agent is removed in its panel, which also stops its tokens.",
+            " If this attempt made a new agent scribe, its name stays taken until that agent is removed in its panel, which also stops its tokens." +
+            " An agent of that name that was there before is not this attempt's, so remove one only if you know this attempt made it.",
         );
         next = "fail";
         named("writer");
         await page.until(() => makeNote(page).startsWith("No answer"));
         expect(makeNote(page)).toBe(
           "No answer from the server, so a token may or may not have been made, and no token can be shown for it." +
-            " The new agent writer may have been made with it, so its name stays taken until the agent is removed in its panel, which also stops its tokens.",
+            " If this attempt made a new agent writer, its name stays taken until that agent is removed in its panel, which also stops its tokens." +
+            " An agent of that name that was there before is not this attempt's, so remove one only if you know this attempt made it.",
+        );
+        // A name the server would refuse is shown with its control and format characters replaced.
+        named("ed\u202Eitor\u0007");
+        await page.until(() => makeNote(page).startsWith("No answer") && makeNote(page).includes("ed\uFFFDitor\uFFFD"));
+        expect(makeNote(page)).toBe(
+          "No answer from the server, so a token may or may not have been made, and no token can be shown for it." +
+            " If this attempt made a new agent ed\uFFFDitor\uFFFD, its name stays taken until that agent is removed in its panel, which also stops its tokens." +
+            " An agent of that name that was there before is not this attempt's, so remove one only if you know this attempt made it.",
         );
         // A 200 after the view was left and opened again: the agent was made.
         next = "held";
@@ -9219,6 +9229,7 @@ describe("the page's invites", () => {
         expect(page.writes().map((w) => w.body)).toEqual([
           { kind: "agent", agent: "scribe" },
           { kind: "agent", agent: "writer" },
+          { kind: "agent", agent: "ed\u202Eitor\u0007" },
           { kind: "agent", agent: "reader" },
         ]);
       });

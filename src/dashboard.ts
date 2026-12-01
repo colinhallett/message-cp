@@ -2620,8 +2620,14 @@ function unshownTokenAdvice(kind) {
 
 // The same for a token made with a new agent's name: the agent goes with it, so the name stays taken, and making it
 // again is refused, until the agent is removed, which also stops its tokens. made is true when the server answered 200.
+// Without that answer the name may be an agent that was there before, which this attempt was refused for, so the
+// advice is to remove one only when it is known to be this attempt's. The name is the form's, which the server may
+// have refused, so control and format characters in it are replaced.
 function unshownAgentAdvice(agent, made) {
-  return " The new agent " + agent + (made ? " was" : " may have been") + " made with it, so its name stays taken until the agent is removed in its panel, which also stops its tokens.";
+  const name = agent.replace(/[\\p{Cc}\\p{Cf}]/gu, "\\uFFFD");
+  if (made) return " The new agent " + name + " was made with it, so its name stays taken until the agent is removed in its panel, which also stops its tokens.";
+  return " If this attempt made a new agent " + name + ", its name stays taken until that agent is removed in its panel, which also stops its tokens." +
+    " An agent of that name that was there before is not this attempt's, so remove one only if you know this attempt made it.";
 }
 
 // Empties the made token's field and its line, and hides them.
