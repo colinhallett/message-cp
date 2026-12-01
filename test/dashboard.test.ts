@@ -8980,6 +8980,52 @@ describe("the page's invites", () => {
         expect(page.elements["token-made"].hidden).toBe(true);
       });
 
+      it("shows the agent name field for Agent only, sends the name, and names the agent the token alone acts as", async () => {
+        const page = await load(anaToken);
+        await openTokens(page);
+        await page.until(() => tokRows(page).length === 3);
+        expect(page.elements["token-agent-field"].hidden).toBe(true);
+        page.elements["token-kind"].value = "agent";
+        page.elements["token-kind"].on.change();
+        expect(page.elements["token-agent-field"].hidden).toBe(false);
+        page.elements["token-kind"].value = "read-only";
+        page.elements["token-kind"].on.change();
+        expect(page.elements["token-agent-field"].hidden).toBe(true);
+        // A name left in the field is not sent with a read-only token.
+        page.elements["token-agent"].value = "scribe";
+        make(page, "read-only");
+        await page.until(() => shown(page) !== "");
+        expect(page.writes()).toEqual([{ url: "/api/tokens", method: "POST", body: { kind: "read-only" } }]);
+
+        page.elements["token-agent"].value = " scribe ";
+        make(page, "agent");
+        await page.until(() => page.elements["token-for"].textContent.includes("scribe"));
+        expect(page.writes().slice(1)).toEqual([{ url: "/api/tokens", method: "POST", body: { kind: "agent", agent: "scribe" } }]);
+        const agent = shown(page);
+        const agentId = idOf(agent);
+        expect(page.elements["token-for"].textContent).toBe(
+          `New agent token ${agentId} for the new agent scribe, which it alone acts as: a client sends only this token, with no name or key. It shows only here, at most until you leave this view, and is never shown again.`,
+        );
+        // The name is taken now, so the field is emptied.
+        expect(page.elements["token-agent"].value).toBe("");
+        await page.until(() => tokRows(page).some((r) => r[1] === `token ${agentId}`));
+        expect(tokRows(page).find((r) => r[1] === `token ${agentId}`)).toEqual(["agent", `token ${agentId}`, `made ${made(agentId)}`, "never used", "scribe", "Revoke"]);
+        const bound = db.prepare("SELECT id FROM agents WHERE account_id = ? AND name = 'scribe' AND removed_at IS NULL").pluck().get(OWNER_ACCOUNT);
+        expect(accountForToken(db, agent, OWNER_TOKEN)).toMatchObject({ account: OWNER_ACCOUNT, agentOnly: true, agent: { id: bound } });
+
+        // A taken name answers the server's refusal, showing no token.
+        page.elements["token-agent"].value = "scribe";
+        make(page, "agent");
+        await page.until(() => makeNote(page) === "An agent named 'scribe' already exists in this account; give a new name.");
+        expect(shown(page)).toBe("");
+
+        // Forgetting the token empties the field and hides it.
+        page.elements["token-kind"].on.change();
+        page.elements["forget"].on.click();
+        expect(page.elements["token-agent"].value).toBe("");
+        expect(page.elements["token-agent-field"].hidden).toBe(true);
+      });
+
       it("says each other answer plainly, with Make token disabled while it is in flight", async () => {
         let next: Refusal | "junk" | undefined;
         const page = await load(anaToken, (url, init) => (init.method === "POST" && url === "/api/tokens" ? (next === "junk" ? 200 : next) : undefined));

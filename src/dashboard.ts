@@ -308,7 +308,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 /* The "Tokens" view's "Make a token" form, and the token it made with its Copy button, sit above the list. */
 #token-forms { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--border); }
 #token-forms h3 { flex: 1 1 100%; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
-#token-forms select { padding: var(--s1); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
+#token-forms input[type="text"]:not(#token-value), #token-forms select { padding: var(--s1); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
 #token-forms .note { margin: 0; }
 #token-make-note, #token-made, #token-for { flex: 1 1 100%; }
 #token-made { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
@@ -443,6 +443,8 @@ const tokenNote = document.getElementById("token-note");
 const tokenForms = document.getElementById("token-forms");
 const tokenForm = document.getElementById("token-form");
 const tokenKind = document.getElementById("token-kind");
+const tokenAgentField = document.getElementById("token-agent-field");
+const tokenAgent = document.getElementById("token-agent");
 const tokenMake = document.getElementById("token-make");
 const tokenMakeNote = document.getElementById("token-make-note");
 const tokenMade = document.getElementById("token-made");
@@ -988,6 +990,8 @@ function ask(message) {
   tokenYes.disabled = false;
   signinYes.disabled = false;
   tokenKind.value = "read-only";
+  tokenAgent.value = "";
+  tokenAgentField.hidden = true;
   tokenMake.disabled = false;
   // And the agents panel's confirmation, note and any new key it showed.
   closeAgentPanel();
@@ -1309,6 +1313,10 @@ approvalYes.addEventListener("click", () => revokeApproval());
 document.getElementById("approval-no").addEventListener("click", () => closeRevokeApproval(true));
 tokenYes.addEventListener("click", () => revokeToken());
 document.getElementById("token-no").addEventListener("click", () => closeRevokeToken(true));
+// The agent name field shows only for an agent token.
+tokenKind.addEventListener("change", () => {
+  tokenAgentField.hidden = tokenKind.value !== "agent";
+});
 tokenForm.addEventListener("submit", (event) => {
   event.preventDefault();
   makeToken();
@@ -2618,8 +2626,9 @@ function dropMadeToken() {
   tokenCopyNote.textContent = "";
 }
 
-// Makes an unbound read-only or agent token with POST /api/tokens, sending only { kind }, and shows the token from the
-// answer once, in the view's read-only field, with a Copy button; Make token stays disabled while the request is in
+// Makes a token with POST /api/tokens: an unbound read-only or agent token, sending only { kind }, or, with a name in
+// the agent name field, a new agent and an agent token bound to it, sending { kind: "agent", agent }. Shows the token
+// from the answer once, in the view's read-only field, with a Copy button; Make token stays disabled while the request is in
 // flight. A 401 asks for another token and a 403 unmarks the person whatever is open now. An answer after the token was
 // forgotten changes nothing; one after the view closed or was unmarked shows no token, and a 200 or no answer then says
 // in tokenNote, where nothing newer is shown, that a token was or may have been made.
@@ -2629,6 +2638,7 @@ async function makeToken() {
   const tokenGen = tokenGeneration;
   if (!meAdmin || !openTokens || makingToken === tokenGen) return;
   const kind = tokenKind.value === "agent" ? "agent" : "read-only";
+  const agent = kind === "agent" ? tokenAgent.value.trim() : "";
   makingToken = tokenGen;
   const closings = tokenClosings;
   tokenMake.disabled = true;
@@ -2639,7 +2649,7 @@ async function makeToken() {
   const deadline = setTimeout(() => ac.abort(), TIMEOUT_MS);
   let answer;
   try {
-    answer = await inviteWrite(token, ac, "POST", "/api/tokens", { kind });
+    answer = await inviteWrite(token, ac, "POST", "/api/tokens", agent ? { kind, agent } : { kind });
   } finally {
     clearTimeout(deadline);
   }
@@ -2668,8 +2678,12 @@ async function makeToken() {
       tokenMakeNote.textContent = "";
       tokenFor.textContent =
         "New " + kind + " token" + (Number.isInteger(body.id) ? " " + body.id : "") +
-        (kind === "agent" ? ", bound to no agent, so a client using it must still name its agent." : ".") +
+        (kind !== "agent" ? "." : typeof body.agent === "string"
+          ? " for the new agent " + body.agent + ", which it alone acts as: a client sends only this token, with no name or key."
+          : ", bound to no agent, so a client using it must still name its agent.") +
         " It shows only here, at most until you leave this view, and is never shown again.";
+      // The name is taken now, so it is not sent again.
+      if (agent && tokenAgent.value.trim() === agent) tokenAgent.value = "";
       tokenValue.value = body.token;
       tokenMade.hidden = false;
       tokenValue.focus();
@@ -5253,6 +5267,8 @@ export const DASHBOARD_HTML = `<!doctype html>
 <h3 id="token-title">Make a token</h3>
 <label for="token-kind">Kind</label>
 <select id="token-kind"><option value="read-only">Read-only</option><option value="agent">Agent</option></select>
+<span id="token-agent-field" hidden><label for="token-agent">New agent's name</label>
+<input id="token-agent" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="blank for unbound"></span>
 <button id="token-make" type="submit">Make token</button>
 </form>
 <p id="token-make-note" class="note" role="status"></p>

@@ -1,3 +1,5 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHash } from "node:crypto";
 import { request } from "node:http";
 import { mkdtempSync } from "node:fs";
@@ -358,6 +360,9 @@ describe("POST /api/tokens", () => {
       {},
       { kind: "agent", account: "friend" },
       { kind: "read-only", agent: "bob" },
+      { kind: "agent", agent: 7 },
+      { kind: "agent", agent: null },
+      { kind: "agent", agent: "newbie", bio: "x" },
       { kind: "agent", registers: true },
       { type: "agent" },
       ["agent"],
@@ -368,7 +373,7 @@ describe("POST /api/tokens", () => {
     for (const body of bodies) {
       const res = await make(JSON.stringify(body));
       expect(res.status, JSON.stringify(body)).toBe(400);
-      expect(await message(res)).toBe('Give only kind, as "read-only" or "agent"');
+      expect(await message(res)).toBe('Give only kind, as "read-only" or "agent", and with "agent" optionally agent, a new agent\'s name as a string');
     }
     const invalid = await make("{kind:");
     expect(invalid.status).toBe(400);
@@ -448,6 +453,145 @@ describe("POST /api/tokens", () => {
     expect(await answered).toBe(400);
     // The slot was given back.
     expect((await make({ kind: "agent" })).status).toBe(200);
+  });
+});
+
+describe("POST /api/tokens with an agent name", () => {
+  const clients: Client[] = [];
+  afterEach(async () => {
+    await Promise.all(clients.splice(0).map((c) => c.close().catch(() => {})));
+  });
+  /** An MCP client sending only `Authorization: Bearer <token>`. */
+  async function open(token: string, headers: Record<string, string> = {}): Promise<Client> {
+    const client = new Client({ name: "test", version: "0" });
+    const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${http.port}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${token}`, ...headers } },
+    });
+    await client.connect(transport);
+    clients.push(client);
+    return client;
+  }
+  async function tool(client: Client, name: string, args: Record<string, unknown> = {}) {
+    const res = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+    return { isError: !!res.isError, text: res.content[0]!.text };
+  }
+  // Every column but last_seen, which each call of the token's agent moves on.
+  const agentRows = () => db.prepare("SELECT id, account_id, name, bio, registered_at, key_hash, instance, removed_at, removed_name, person, admin, status FROM agents ORDER BY id").all();
+  const keyHash = (account: AccountId, name: string) =>
+    db.prepare("SELECT key_hash FROM agents WHERE account_id = ? AND name = ? AND removed_at IS NULL").pluck().get(account, name);
+
+  it("makes a new agent in the admin's account and a token bound to it, which alone acts as that agent over /mcp", async () => {
+    registerAgent(db, OWNER_ACCOUNT, "bob");
+    const res = await make({ kind: "agent", agent: "Scribe" });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const made = (await res.json()) as { id: number; kind: string; agent: string; token: string };
+    expect(Object.keys(made)).toEqual(["id", "kind", "agent", "token"]);
+    expect(made).toMatchObject({ kind: "agent", agent: "Scribe" });
+    expect(made.token).toMatch(/^[0-9a-f]{64}$/);
+    // Only its hash is stored, bound to the new agent of the owner's account; no key is answered.
+    const scribe = idOf(OWNER_ACCOUNT, "Scribe");
+    expect(db.prepare("SELECT account_id, person FROM agents WHERE id = ?").get(scribe)).toEqual({ account_id: OWNER_ACCOUNT, person: 0 });
+    expect(db.prepare("SELECT account_id, hash, read_only, agent_only, agent_id, person_id, registers FROM tokens WHERE id = ?").get(made.id)).toEqual({
+      account_id: OWNER_ACCOUNT,
+      hash: hashToken(made.token),
+      read_only: 1,
+      agent_only: 1,
+      agent_id: scribe,
+      person_id: null,
+      registers: 0,
+    });
+    // GET /api/tokens lists it with its agent, as it lists connect's tokens.
+    const listed = ((await (await list()).json()) as (TokenJson & { agent?: string })[]).find((t) => t.id === made.id);
+    expect(listed).toMatchObject({ kind: "agent", agent: "Scribe" });
+    // With no register and no headers, the token is the agent: what it sends is from Scribe.
+    const client = await open(made.token);
+    const sent = await tool(client, "send_message", { to: "bob", body: "hello" });
+    expect(sent.isError).toBe(false);
+    expect(db.prepare("SELECT sender FROM messages ORDER BY id DESC LIMIT 1").pluck().get()).toBe("Scribe");
+    // And as no other name.
+    const before = agentRows();
+    for (const args of [{ name: "bob", bio: "x" }, { name: "fresh", bio: "x" }]) {
+      expect(await tool(client, "register", args)).toEqual({
+        isError: true,
+        text: "This token is already agent 'Scribe'; it cannot register or remove another name.",
+      });
+    }
+    expect(agentRows()).toEqual(before);
+    expect((await call("/api/agents", made.token)).status).toBe(403);
+  });
+
+  it("answers 400 with a plain message, making no agent and no token, for an invalid name, all, or a live agent's or person's name", async () => {
+    registerAgent(db, OWNER_ACCOUNT, "bob");
+    addPerson(db, "owner", "cara");
+    const bobKey = keyHash(OWNER_ACCOUNT, "bob");
+    const refused = [
+      ["", "Invalid name: use 1-32 characters from letters, digits, '-' and '_'."],
+      ["has space", "Invalid name: use 1-32 characters from letters, digits, '-' and '_'."],
+      ["x".repeat(33), "Invalid name: use 1-32 characters from letters, digits, '-' and '_'."],
+      ["ALL", "The name 'all' is reserved."],
+      ["BOB", "An agent named 'bob' already exists in this account; give a new name."],
+      ["Cara", "The name 'cara' belongs to a person, not an agent."],
+      ["ana", "The name 'ana' belongs to a person, not an agent."],
+    ] as const;
+    const before = { agents: agentRows(), tokens: snapshot() };
+    for (const [name, expected] of refused) {
+      const res = await make({ kind: "agent", agent: name });
+      expect(res.status, name).toBe(400);
+      const text = await message(res);
+      expect(text).toBe(expected);
+      expect(text).not.toContain("--new-key");
+    }
+    expect({ agents: agentRows(), tokens: snapshot() }).toEqual(before);
+    // bob's key was never reset.
+    expect(keyHash(OWNER_ACCOUNT, "bob")).toBe(bobKey);
+  });
+
+  it("makes the name another account's agent has, leaving that agent and its account untouched", async () => {
+    registerAgent(db, friend, "bob");
+    const friendAgents = db.prepare("SELECT * FROM agents WHERE account_id = ? ORDER BY id").all(friend);
+    const friendTokens = db.prepare("SELECT * FROM tokens WHERE account_id = ? ORDER BY id").all(friend);
+    const res = await make({ kind: "agent", agent: "bob" });
+    expect(res.status).toBe(200);
+    const made = (await res.json()) as { id: number; agent: string };
+    expect(made.agent).toBe("bob");
+    expect(db.prepare("SELECT agent_id FROM tokens WHERE id = ?").pluck().get(made.id)).toBe(idOf(OWNER_ACCOUNT, "bob"));
+    expect(db.prepare("SELECT * FROM agents WHERE account_id = ? ORDER BY id").all(friend)).toEqual(friendAgents);
+    expect(db.prepare("SELECT * FROM tokens WHERE account_id = ? ORDER BY id").all(friend)).toEqual(friendTokens);
+    // The friend's admin makes theirs in the friend's account.
+    addPerson(db, "friend", "fay", true);
+    const fay = addToken(db, "friend", false, false, undefined, "fay").token;
+    const theirs = await make({ kind: "agent", agent: "scribe" }, fay);
+    expect(theirs.status).toBe(200);
+    const theirId = ((await theirs.json()) as { id: number }).id;
+    expect(db.prepare("SELECT agent_id FROM tokens WHERE id = ?").pluck().get(theirId)).toBe(idOf(friend, "scribe"));
+    expect(db.prepare("SELECT count(*) FROM agents WHERE account_id = ? AND name = 'scribe'").pluck().get(OWNER_ACCOUNT)).toBe(0);
+  });
+
+  it("refuses a non-admin person token with 403, making no agent and no token", async () => {
+    addPerson(db, "owner", "ben");
+    const ben = addToken(db, "owner", false, false, undefined, "ben").token;
+    const before = { agents: agentRows(), tokens: snapshot() };
+    const res = await make({ kind: "agent", agent: "scribe" }, ben);
+    expect(res.status).toBe(403);
+    expect(await message(res)).toBe("A person token only reads, sends and posts");
+    expect({ agents: agentRows(), tokens: snapshot() }).toEqual(before);
+  });
+
+  it("refuses addTokenBy for an admin unmarked meanwhile, making no agent", () => {
+    setPersonAdmin(db, "owner", "ana", false);
+    const before = agentRows();
+    expect(() => addTokenBy(db, OWNER_ACCOUNT, idOf(OWNER_ACCOUNT, "ana"), "agent", "scribe")).toThrow(NotAdminError);
+    expect(agentRows()).toEqual(before);
+  });
+
+  it("never logs the new token or the agent's key", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m));
+    const write = vi.spyOn(process.stderr, "write");
+    const made = (await (await make({ kind: "agent", agent: "scribe" })).json()) as { token: string };
+    for (const spy of [...spies, write]) {
+      for (const args of spy.mock.calls) expect(JSON.stringify(args)).not.toContain(made.token);
+    }
   });
 });
 

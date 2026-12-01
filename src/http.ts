@@ -1194,12 +1194,18 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
     sendJson(res, done);
   };
 
+  /** POST /api/tokens' answer to any body it does not take. */
+  const TOKEN_BODY = 'Give only kind, as "read-only" or "agent", and with "agent" optionally agent, a new agent\'s name as a string';
+
   /**
    * /api/tokens. GET: one page of the account's unrevoked tokens, oldest first, as `listTokensBy` gives them, each with
    * `lastUsedAt`, when a request last used it to within a minute (earlier if a write was skipped or failed), or null
    * until a request is recorded: never a token or its hash. POST `{ kind }`, with kind "read-only" or "agent" and no
    * other field: makes a new unbound token of that kind for the account, as `addTokenBy` does, answering `{ id, kind, token }`, never cached; the raw token is in
-   * that answer only. Any other body answers 400, or 413 past 64 KB, and makes nothing. DELETE `?id=<id>`: revokes the account's token `id`
+   * that answer only. POST `{ kind: "agent", agent }` instead makes the new agent `agent` in the account and an agent token
+   * bound to it, as `addTokenBy` does, answering `{ id, kind, agent, token }` with the agent's name as stored and never its
+   * key, or 400 (`PersonError`) for an invalid name, `all`, or a live agent's or person's name of the account, making
+   * nothing. Any other body answers 400, or 413 past 64 KB, and makes nothing. DELETE `?id=<id>`: revokes the account's token `id`
    * of any kind, as `revokeTokenBy` does, the token this request carries included, answering `{ id, signins, agents }`, with `signins`
    * the number of the token's dashboard sign-ins that this revoke ended (0 for none) and `agents` the names of the agents
    * it ended (empty for none), or 404 for an id
@@ -1210,11 +1216,17 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
   const apiTokens = (req: IncomingMessage, res: ServerResponse, account: AccountId, by: number) => {
     if (req.method === "POST") {
       return asAdmin(req, res, (input) => {
-        const keys = Object.keys(input);
-        if (keys.length !== 1 || keys[0] !== "kind" || (input.kind !== "read-only" && input.kind !== "agent")) {
-          return 'Give only kind, as "read-only" or "agent"';
+        const keys = Object.keys(input).filter((key) => key !== "agent");
+        const named = "agent" in input;
+        if (
+          keys.length !== 1 ||
+          keys[0] !== "kind" ||
+          (input.kind !== "read-only" && input.kind !== "agent") ||
+          (named && (input.kind !== "agent" || typeof input.agent !== "string"))
+        ) {
+          return TOKEN_BODY;
         }
-        return addTokenBy(db, account, by, input.kind);
+        return addTokenBy(db, account, by, input.kind, named ? (input.agent as string) : undefined);
       });
     }
     const query = new URL(req.url ?? "", "http://x").searchParams;
