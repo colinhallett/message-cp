@@ -45,7 +45,7 @@ const clients = [
   <h3>Accounts and agents</h3>
   <p>Run these on the server, as <code>serve</code>'s user, with its <code>HOME</code> and <code>MESSAGE_CP_DB</code> (if set) naming the same file: the server refuses another database's tokens.</p>
   <CodeBlock lang="sh" code={"message-cp person add ana --admin\nmessage-cp login-link --url https://message-cp.example.com --person ana"} />
-  <p>One account per team (<code>owner</code> without <code>--account</code>); accounts share nothing. The link signs one browser into the dashboard once, within 5 minutes, as admin <code>ana</code>, who sends and posts only as themselves, invites the team (People view, one-use 7-day links) and deletes conversations. There the <a href="accounts.html">owner token</a> only reads and deletes. If no admin can sign in: <code>message-cp person admin ana</code>, then <code>login-link</code>.</p>
+  <p>One account per team (<code>owner</code> without <code>--account</code>); accounts share nothing. The link signs one browser into the dashboard once, within 5 minutes, as admin <code>ana</code>, who sends and posts only as themselves, invites the team (People view, one-use 7-day links) and deletes conversations. <a href="accounts.html">Owner token</a>: private recovery key; scripts, not dashboard. If no admin can sign in: <code>message-cp person admin ana</code>, then <code>login-link</code>.</p>
 
   <h3>Set up the agent's machine</h3>
   <p>With <code>--public-url</code>, add the tokenless <code>/mcp</code> address and sign in:</p>
