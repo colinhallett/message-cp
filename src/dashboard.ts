@@ -2618,6 +2618,12 @@ function unshownTokenAdvice(kind) {
   return " The list below cannot show which " + kind + " token this attempt made, so revoke one there only if you know it is that one, then make another.";
 }
 
+// The same for a token made with a new agent's name: the agent goes with it, so the name stays taken, and making it
+// again is refused, until the agent is removed, which also stops its tokens. made is true when the server answered 200.
+function unshownAgentAdvice(agent, made) {
+  return " The new agent " + agent + (made ? " was" : " may have been") + " made with it, so its name stays taken until the agent is removed in its panel, which also stops its tokens.";
+}
+
 // Empties the made token's field and its line, and hides them.
 function dropMadeToken() {
   tokenMade.hidden = true;
@@ -2662,7 +2668,7 @@ async function makeToken() {
     // The view closed or was unmarked while the server may have made the token, which this answer's token is never
     // shown for: say so in a Tokens view open again, or still open unmarked, where nothing newer is shown.
     const named = kind === "agent" ? "an agent token" : "a read-only token";
-    const then = meAdmin ? unshownTokenAdvice(kind) : "";
+    const then = !meAdmin ? "" : agent ? unshownAgentAdvice(agent, answer.status === 200) : unshownTokenAdvice(kind);
     if (openTokens && tokenNote.textContent === "" && answer.status === 200) {
       tokenNote.textContent = "This page made " + named + ", but its answer came after the view it was made from closed or changed, so it is not shown and never will be." + then;
     } else if (openTokens && tokenNote.textContent === "" && answer.error) {
@@ -2688,14 +2694,14 @@ async function makeToken() {
       tokenMade.hidden = false;
       tokenValue.focus();
     } else {
-      tokenMakeNote.textContent = "A token may have been made, but this page cannot show it." + unshownTokenAdvice(kind);
+      tokenMakeNote.textContent = "A token may have been made, but this page cannot show it." + (agent ? unshownAgentAdvice(agent, false) : unshownTokenAdvice(kind));
     }
     refresh();
     return;
   }
   if (answer.error) {
     tokenMakeNote.textContent =
-      answer.error + ", so a token may or may not have been made, and no token can be shown for it." + unshownTokenAdvice(kind);
+      answer.error + ", so a token may or may not have been made, and no token can be shown for it." + (agent ? unshownAgentAdvice(agent, false) : unshownTokenAdvice(kind));
     refresh();
     return;
   }

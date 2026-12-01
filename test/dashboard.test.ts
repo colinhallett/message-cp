@@ -9177,6 +9177,51 @@ describe("the page's invites", () => {
           page.elements["close-log"].on.click();
         }
       });
+
+      it("says the new agent was, or may have been, made with a token it cannot show", async () => {
+        let next: "junk" | "fail" | "held" | undefined;
+        const page = await load(anaToken, (url, init) =>
+          init.method === "POST" && url === "/api/tokens" ? (next === "junk" ? 200 : next) : undefined,
+        );
+        await openTokens(page);
+        const named = (agent: string) => {
+          page.elements["token-agent"].value = agent;
+          make(page, "agent");
+        };
+        next = "junk";
+        named("scribe");
+        await page.until(() => makeNote(page) !== "" && makeNote(page) !== "Making a token…");
+        expect(makeNote(page)).toBe(
+          "A token may have been made, but this page cannot show it." +
+            " The new agent scribe may have been made with it, so its name stays taken until the agent is removed in its panel, which also stops its tokens.",
+        );
+        next = "fail";
+        named("writer");
+        await page.until(() => makeNote(page).startsWith("No answer"));
+        expect(makeNote(page)).toBe(
+          "No answer from the server, so a token may or may not have been made, and no token can be shown for it." +
+            " The new agent writer may have been made with it, so its name stays taken until the agent is removed in its panel, which also stops its tokens.",
+        );
+        // A 200 after the view was left and opened again: the agent was made.
+        next = "held";
+        named("reader");
+        await page.until(() => page.held.length === 1);
+        page.elements["close-log"].on.click();
+        await openTokens(page);
+        next = undefined;
+        page.release();
+        await page.until(() => note(page) !== "");
+        expect(note(page)).toBe(
+          "This page made an agent token, but its answer came after the view it was made from closed or changed, so it is not shown and never will be." +
+            " The new agent reader was made with it, so its name stays taken until the agent is removed in its panel, which also stops its tokens.",
+        );
+        expect(shown(page)).toBe("");
+        expect(page.writes().map((w) => w.body)).toEqual([
+          { kind: "agent", agent: "scribe" },
+          { kind: "agent", agent: "writer" },
+          { kind: "agent", agent: "reader" },
+        ]);
+      });
     });
   });
 
