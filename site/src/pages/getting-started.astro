@@ -3,7 +3,7 @@ import Page from "../layouts/Page.astro";
 import CodeBlock from "../components/CodeBlock.astro";
 import ClientTabs from "../components/ClientTabs.astro";
 
-// How each client adds the server and signs in, tokenless.
+// Each client's tokenless add and sign-in.
 const url = "https://message-cp.example.com/mcp";
 const clients = [
   { label: "Claude Code", text: "In the project folder, then <code>claude mcp login message-cp</code> in a terminal or <code>/mcp</code> in a session:", code: `claude mcp add --transport http message-cp ${url}`, lang: "sh" as const },

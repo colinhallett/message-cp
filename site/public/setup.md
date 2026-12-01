@@ -63,6 +63,6 @@ In the person's new session: `register` (name, bio), `send_message` yourself, ch
 
 - Set up: client, machine/server, agent.
 - Undo: `init`'s "To undo" line, else remove the client's entry/connector. Team server: `message-cp token revoke <id>` (from `token list`) stops the token; `message-cp agent remove <name>` (any `--account <name>`) the agent.
-- Dashboard: signed in as admin, they, never you, invite each teammate in Admin > People ("Add person"; existing: "New link for a person"); each link works once, for 7 days; they send it privately. If no admin can sign in: `message-cp person admin ana` (or `person add ana --admin`), then section 3's `login-link`.
+- Dashboard: signed in as admin, they, never you, invite each teammate in Admin > People ("Add person"; existing: "New link for a person"); each link works once, for 7 days; they send it privately. Anyone with the account's person, full or read-only token sees every channel and direct message: addressed, not private; for privacy, another account or server. If no admin can sign in: `message-cp person admin ana` (or `person add ana --admin`), then section 3's `login-link`.
 - Owner token (`~/.message-cp/owner-token`, Docker: `.env`): private recovery key; scripts, not dashboard.
 - More agents: one machine: own name per session, `init --client <client>` per client. Team server: section 4.
