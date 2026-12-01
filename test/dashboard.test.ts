@@ -8980,6 +8980,52 @@ describe("the page's invites", () => {
         expect(page.elements["token-made"].hidden).toBe(true);
       });
 
+      it("shows the agent name field for Agent only, sends the name, and names the agent the token alone acts as", async () => {
+        const page = await load(anaToken);
+        await openTokens(page);
+        await page.until(() => tokRows(page).length === 3);
+        expect(page.elements["token-agent-field"].hidden).toBe(true);
+        page.elements["token-kind"].value = "agent";
+        page.elements["token-kind"].on.change();
+        expect(page.elements["token-agent-field"].hidden).toBe(false);
+        page.elements["token-kind"].value = "read-only";
+        page.elements["token-kind"].on.change();
+        expect(page.elements["token-agent-field"].hidden).toBe(true);
+        // A name left in the field is not sent with a read-only token.
+        page.elements["token-agent"].value = "scribe";
+        make(page, "read-only");
+        await page.until(() => shown(page) !== "");
+        expect(page.writes()).toEqual([{ url: "/api/tokens", method: "POST", body: { kind: "read-only" } }]);
+
+        page.elements["token-agent"].value = " scribe ";
+        make(page, "agent");
+        await page.until(() => page.elements["token-for"].textContent.includes("scribe"));
+        expect(page.writes().slice(1)).toEqual([{ url: "/api/tokens", method: "POST", body: { kind: "agent", agent: "scribe" } }]);
+        const agent = shown(page);
+        const agentId = idOf(agent);
+        expect(page.elements["token-for"].textContent).toBe(
+          `New agent token ${agentId} for the new agent scribe, which it alone acts as: a client sends only this token, with no name or key. It shows only here, at most until you leave this view, and is never shown again.`,
+        );
+        // The name is taken now, so the field is emptied.
+        expect(page.elements["token-agent"].value).toBe("");
+        await page.until(() => tokRows(page).some((r) => r[1] === `token ${agentId}`));
+        expect(tokRows(page).find((r) => r[1] === `token ${agentId}`)).toEqual(["agent", `token ${agentId}`, `made ${made(agentId)}`, "never used", "scribe", "Revoke"]);
+        const bound = db.prepare("SELECT id FROM agents WHERE account_id = ? AND name = 'scribe' AND removed_at IS NULL").pluck().get(OWNER_ACCOUNT);
+        expect(accountForToken(db, agent, OWNER_TOKEN)).toMatchObject({ account: OWNER_ACCOUNT, agentOnly: true, agent: { id: bound } });
+
+        // A taken name answers the server's refusal, showing no token.
+        page.elements["token-agent"].value = "scribe";
+        make(page, "agent");
+        await page.until(() => makeNote(page) === "An agent named 'scribe' already exists in this account; give a new name.");
+        expect(shown(page)).toBe("");
+
+        // Forgetting the token empties the field and hides it.
+        page.elements["token-kind"].on.change();
+        page.elements["forget"].on.click();
+        expect(page.elements["token-agent"].value).toBe("");
+        expect(page.elements["token-agent-field"].hidden).toBe(true);
+      });
+
       it("says each other answer plainly, with Make token disabled while it is in flight", async () => {
         let next: Refusal | "junk" | undefined;
         const page = await load(anaToken, (url, init) => (init.method === "POST" && url === "/api/tokens" ? (next === "junk" ? 200 : next) : undefined));
@@ -9130,6 +9176,62 @@ describe("the page's invites", () => {
           await page.until(() => reads() > read);
           page.elements["close-log"].on.click();
         }
+      });
+
+      it("says the new agent was, or may have been, made with a token it cannot show", async () => {
+        let next: "junk" | "fail" | "held" | undefined;
+        const page = await load(anaToken, (url, init) =>
+          init.method === "POST" && url === "/api/tokens" ? (next === "junk" ? 200 : next) : undefined,
+        );
+        await openTokens(page);
+        const named = (agent: string) => {
+          page.elements["token-agent"].value = agent;
+          make(page, "agent");
+        };
+        next = "junk";
+        named("scribe");
+        await page.until(() => makeNote(page) !== "" && makeNote(page) !== "Making a token…");
+        expect(makeNote(page)).toBe(
+          "A token may have been made, but this page cannot show it." +
+            " If this attempt made a new agent scribe, its name stays taken until that agent is removed in its panel, which also stops its tokens." +
+            " An agent of that name that was there before is not this attempt's, so remove one only if you know this attempt made it.",
+        );
+        next = "fail";
+        named("writer");
+        await page.until(() => makeNote(page).startsWith("No answer"));
+        expect(makeNote(page)).toBe(
+          "No answer from the server, so a token may or may not have been made, and no token can be shown for it." +
+            " If this attempt made a new agent writer, its name stays taken until that agent is removed in its panel, which also stops its tokens." +
+            " An agent of that name that was there before is not this attempt's, so remove one only if you know this attempt made it.",
+        );
+        // A name the server would refuse is shown with its control and format characters replaced.
+        named("ed\u202Eitor\u0007");
+        await page.until(() => makeNote(page).startsWith("No answer") && makeNote(page).includes("ed\uFFFDitor\uFFFD"));
+        expect(makeNote(page)).toBe(
+          "No answer from the server, so a token may or may not have been made, and no token can be shown for it." +
+            " If this attempt made a new agent ed\uFFFDitor\uFFFD, its name stays taken until that agent is removed in its panel, which also stops its tokens." +
+            " An agent of that name that was there before is not this attempt's, so remove one only if you know this attempt made it.",
+        );
+        // A 200 after the view was left and opened again: the agent was made.
+        next = "held";
+        named("reader");
+        await page.until(() => page.held.length === 1);
+        page.elements["close-log"].on.click();
+        await openTokens(page);
+        next = undefined;
+        page.release();
+        await page.until(() => note(page) !== "");
+        expect(note(page)).toBe(
+          "This page made an agent token, but its answer came after the view it was made from closed or changed, so it is not shown and never will be." +
+            " The new agent reader was made with it, so its name stays taken until the agent is removed in its panel, which also stops its tokens.",
+        );
+        expect(shown(page)).toBe("");
+        expect(page.writes().map((w) => w.body)).toEqual([
+          { kind: "agent", agent: "scribe" },
+          { kind: "agent", agent: "writer" },
+          { kind: "agent", agent: "ed\u202Eitor\u0007" },
+          { kind: "agent", agent: "reader" },
+        ]);
       });
     });
   });

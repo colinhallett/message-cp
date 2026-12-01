@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { accountName, issueToken, type ApprovedClient, type TokenInfo } from "./accounts.js";
-import { KeyResetError, PersonError, PurgeError, addPerson, endTokenAgents, purgeAgent, removePerson, resetAgentKey, setPersonAdmin, type Purged } from "./agents.js";
-import { publicUrl } from "./connect.js";
+import { KeyResetError, PersonError, PurgeError, ToolError, addPerson, endTokenAgents, purgeAgent, removePerson, resetAgentKey, setPersonAdmin, validateName, type Purged } from "./agents.js";
+import { connectAgent, publicUrl } from "./connect.js";
 import type { AccountId, Db } from "./db.js";
 import { addWebhook, formatOn, type WebhookEvent } from "./webhooks.js";
 
@@ -550,19 +550,42 @@ export const listTokensBy = (db: Db, account: AccountId, by: number, limit: numb
 export interface MadeToken {
   id: number;
   kind: "read-only" | "agent";
+  /** For an agent token bound to a new agent, that agent's name as stored. */
+  agent?: string;
   token: string;
 }
 
 /**
  * For POST /api/tokens: makes a new read-only or agent token for `account`, unbound, as `token add --read-only` and
- * `token add --agent-only` make them, and answers it once. `by` is the row of the admin person asking. Throws
- * `NotAdminError`, making nothing, unless they are still a live admin of the account.
+ * `token add --agent-only` make them, and answers it once. With `agent`, for an agent token only, it instead makes the
+ * new agent `agent` in the account and an agent token bound to it, as `connect` does without `--new-key`, answering
+ * the agent's name as stored but never its key: the token alone acts as that agent. `by` is the row of the admin person
+ * asking. Throws, making nothing, `NotAdminError` unless they are still a live admin of the account, and `PersonError`
+ * for an invalid name, `all`, or the name of a live agent or person of the account (any case), so an existing agent's
+ * key is never reset here.
  */
-export const addTokenBy = (db: Db, account: AccountId, by: number, kind: MadeToken["kind"]): MadeToken =>
+export const addTokenBy = (db: Db, account: AccountId, by: number, kind: MadeToken["kind"], agent?: string): MadeToken =>
   db.transaction((): MadeToken => {
     requireAdmin(db, account, by);
-    const { id, token } = issueToken(db, account, kind === "read-only", kind === "agent");
-    return { id, kind, token };
+    if (agent === undefined || kind !== "agent") {
+      const { id, token } = issueToken(db, account, kind === "read-only", kind === "agent");
+      return { id, kind, token };
+    }
+    try {
+      validateName(agent);
+    } catch (err) {
+      if (err instanceof ToolError) throw new PersonError(err.message);
+      throw err;
+    }
+    const live = db
+      .prepare("SELECT name, person FROM agents WHERE account_id = ? AND name = ? AND removed_at IS NULL")
+      .get(account, agent) as { name: string; person: number } | undefined;
+    if (live?.person === 1) throw new PersonError(`The name '${live.name}' belongs to a person, not an agent.`);
+    if (live) throw new PersonError(`An agent named '${live.name}' already exists in this account; give a new name.`);
+    const acct = db.prepare("SELECT name FROM accounts WHERE id = ?").pluck().get(account) as string;
+    // A nested transaction is a savepoint inside this one. The name was checked above, so it makes a new agent.
+    const made = connectAgent(db, acct, agent, false);
+    return { id: made.tokenId, kind, agent: made.name, token: made.token };
   }).immediate();
 
 /**
