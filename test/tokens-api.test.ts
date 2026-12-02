@@ -59,7 +59,7 @@ const make = (body: unknown, token = ana) =>
   });
 const message = async (res: Response) => ((await res.json()) as { error: { message: string } }).error.message;
 // Every column but last_used_at, which a request the token authenticates sets even when a later check refuses it.
-const COLUMNS = "id, account_id, hash, created_at, revoked_at, read_only, agent_only, agent_id, person_id, oauth, client_name, client_host, registers";
+const COLUMNS = "id, account_id, hash, created_at, revoked_at, read_only, agent_only, agent_id, person_id, oauth, client_name, client_host, registers, note";
 const snapshot = () => db.prepare(`SELECT ${COLUMNS} FROM tokens ORDER BY id`).all();
 const idOf = (account: AccountId, name: string) =>
   db.prepare("SELECT id FROM agents WHERE account_id = ? AND name = ?").pluck().get(account, name) as number;
@@ -364,6 +364,10 @@ describe("POST /api/tokens", () => {
       { kind: "agent", agent: null },
       { kind: "agent", agent: "newbie", bio: "x" },
       { kind: "agent", registers: true },
+      { note: "status page" },
+      { kind: "full", note: "status page" },
+      { kind: "read-only", agent: "bob", note: "status page" },
+      { kind: "agent", agent: 7, note: "status page" },
       { type: "agent" },
       ["agent"],
       "agent",
@@ -373,7 +377,9 @@ describe("POST /api/tokens", () => {
     for (const body of bodies) {
       const res = await make(JSON.stringify(body));
       expect(res.status, JSON.stringify(body)).toBe(400);
-      expect(await message(res)).toBe('Give only kind, as "read-only" or "agent", and with "agent" optionally agent, a new agent\'s name as a string');
+      expect(await message(res)).toBe(
+        'Give only kind, as "read-only" or "agent", optionally note, a short note on the token as a string, and with "agent" optionally agent, a new agent\'s name as a string',
+      );
     }
     const invalid = await make("{kind:");
     expect(invalid.status).toBe(400);
@@ -453,6 +459,95 @@ describe("POST /api/tokens", () => {
     expect(await answered).toBe(400);
     // The slot was given back.
     expect((await make({ kind: "agent" })).status).toBe(200);
+  });
+});
+
+describe("POST /api/tokens with a note", () => {
+  const noteOf = (id: number) => db.prepare("SELECT note FROM tokens WHERE id = ?").pluck().get(id);
+
+  it("stores the note, trimmed, with each kind of token it makes, answering as without one, and lists it", async () => {
+    const readOnly = await make({ kind: "read-only", note: "  status page  " });
+    const unbound = await make({ kind: "agent", note: "Ana's laptop" });
+    const bound = await make({ kind: "agent", agent: "scribe", note: "scribe on the build box" });
+    const plain = await make({ kind: "read-only" });
+    const made = [];
+    for (const res of [readOnly, unbound, bound, plain]) {
+      expect(res.status).toBe(200);
+      made.push((await res.json()) as { id: number; kind: string; agent?: string; token: string });
+    }
+    expect(made.map((m) => Object.keys(m))).toEqual([
+      ["id", "kind", "token"],
+      ["id", "kind", "token"],
+      ["id", "kind", "agent", "token"],
+      ["id", "kind", "token"],
+    ]);
+    expect(made.map((m) => noteOf(m.id))).toEqual(["status page", "Ana's laptop", "scribe on the build box", null]);
+    const body = (await (await list()).json()) as TokenJson[];
+    expect(body.map(({ createdAt, lastUsedAt, ...rest }) => rest)).toEqual([
+      { id: anaId, kind: "person", person: "ana" },
+      { id: made[0].id, kind: "read-only", note: "status page" },
+      { id: made[1].id, kind: "agent", note: "Ana's laptop" },
+      { id: made[2].id, kind: "agent", agent: "scribe", note: "scribe on the build box" },
+      { id: made[3].id, kind: "read-only" },
+    ]);
+  });
+
+  it("takes a note of 60 characters, counted as code points, and an emoji with a zero-width joiner", async () => {
+    for (const note of ["x".repeat(60), "🙂".repeat(60), "👩‍💻 laptop"]) {
+      const res = await make({ kind: "read-only", note });
+      expect(res.status, note).toBe(200);
+      expect(noteOf(((await res.json()) as { id: number }).id)).toBe(note);
+    }
+  });
+
+  it("answers 400 with a plain message saying which, making no token and no agent, for a note it refuses", async () => {
+    const agentRows = () => db.prepare("SELECT * FROM agents ORDER BY id").all();
+    const refused = [
+      [7, "The note must be a string."],
+      [null, "The note must be a string."],
+      [["x"], "The note must be a string."],
+      ["", "The note must not be empty or only spaces."],
+      ["   ", "The note must not be empty or only spaces."],
+      ["x".repeat(61), "The note is too long: at most 60 characters."],
+      ["🙂".repeat(61), "The note is too long: at most 60 characters."],
+      ["status\npage", "The note must be one line, with no newline or other control character."],
+      ["\t", "The note must be one line, with no newline or other control character."],
+      ["status\u2028page", "The note must be one line, with no newline or other control character."],
+      ["status\u2029page", "The note must be one line, with no newline or other control character."],
+      ["status\u202Epage", "The note must not contain bidirectional formatting characters."],
+      ["\u2066status\u2069", "The note must not contain bidirectional formatting characters."],
+    ] as const;
+    const before = { agents: agentRows(), tokens: snapshot() };
+    for (const [note, expected] of refused) {
+      for (const body of [{ kind: "read-only", note }, { kind: "agent", note }, { kind: "agent", agent: "scribe", note }]) {
+        const res = await make(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(await message(res)).toBe(expected);
+      }
+    }
+    expect({ agents: agentRows(), tokens: snapshot() }).toEqual(before);
+  });
+
+  it("refuses a note from a non-admin person token with 403, making nothing", async () => {
+    addPerson(db, "owner", "cara");
+    const cara = addToken(db, "owner", false, false, undefined, "cara").token;
+    const before = snapshot();
+    for (const note of ["status page", "bad\nnote", "", 7]) expect((await make({ kind: "read-only", note }, cara)).status).toBe(403);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("never shows the owner account's notes to a second account's admin, nor theirs to the owner's", async () => {
+    addPerson(db, "friend", "fay", true);
+    const fay = addToken(db, "friend", false, false, undefined, "fay");
+    const ours = (await (await make({ kind: "read-only", note: "owner status page" })).json()) as { id: number };
+    const theirs = (await (await make({ kind: "agent", note: "friend laptop" }, fay.token)).json()) as { id: number };
+    const theirList = (await (await list("", fay.token)).json()) as (TokenJson & { note?: string })[];
+    expect(theirList.map((t) => t.id)).toEqual([friendFull.id, fay.id, theirs.id]);
+    expect(theirList.map((t) => t.note)).toEqual([undefined, undefined, "friend laptop"]);
+    expect(JSON.stringify(theirList)).not.toContain("owner status page");
+    const ourList = (await (await list()).json()) as (TokenJson & { note?: string })[];
+    expect(ourList.map((t) => t.note)).toEqual([undefined, "owner status page"]);
+    expect(ourList.map((t) => t.id)).toEqual([anaId, ours.id]);
   });
 });
 

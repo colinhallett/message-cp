@@ -589,6 +589,10 @@ function migrate(db: Db, path: string): void {
   // TOKEN_USE_RESOLUTION_MS; null until a request is recorded, so for every token from before it at first. A server from
   // before it ignores it.
   addColumn(db, "last_used_at", "INTEGER", "tokens");
+  // A short note an admin gave a token when making it with POST /api/tokens (the dashboard's Tokens view, `addTokenBy` in
+  // login.ts), such as who or what it is for; null for a token made without one and for every token from before it. A
+  // server from before it ignores it.
+  addColumn(db, "note", "TEXT", "tokens");
   // 1 for an approval of a client that registers its own agents, which stores no agent_id; 0 for every other. A server
   // from before this column refuses to exchange its code, as it finds no live agent for a null agent_id.
   addColumn(db, "registers", "INTEGER NOT NULL DEFAULT 0", "mcp_authorizations");
