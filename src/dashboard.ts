@@ -780,14 +780,21 @@ const SIGN_IN_TO_SEND = "To send, sign in as a person: run message-cp login-link
 // An admin person's token always lists its own person, so only another token ever sees this, and it adds people on the
 // server.
 const NO_AGENTS =
-  'No agents yet: one appears here once it registers with the register tool, using message-cp as an MCP server (the reference page "Add it to an MCP client", https://message-cp.vercel.app/clients.html#add-it-to-an-mcp-client, says how). ' +
+  "No agents yet: one appears here once a client is approved for it through the server's authorization flow (serve --public-url), " +
+  "once message-cp connect <agent> --url <public url> --account <account> makes it on the server, or once a session registers it with the register tool " +
+  '(the reference page "Add it to an MCP client", https://message-cp.vercel.app/clients.html#add-it-to-an-mcp-client, says how). ' +
   "Add a person on the server with: message-cp person add <name> --account <account>";
 const NO_CHANNELS = "No channels yet: an agent creates one with its first post there, using the post tool, or by joining it with the join_channel tool.";
 const NO_CHANNELS_FULL = ' You can also start one from "New channel" above.';
 const NO_MESSAGES = "No direct messages yet: they appear here when an agent sends one with the send_message tool.";
 const NO_MESSAGES_FULL = ' You can also start one from "New message" above.';
+// An admin person's token has the sidebar's "Webhooks" entry (showWebhookEntry), so it is sent there; any other token
+// is told both ways, as it cannot add one itself.
 const NO_DELIVERIES =
-  "No webhook deliveries yet: add a webhook on the server with message-cp webhook add --url <url> --on <#channel | mention:<agent> | agent:<agent> | agent:*>, and its deliveries show here once it fires.";
+  'No webhook deliveries yet: an admin person of the account adds a webhook from "Webhooks" under Admin in the dashboard, or it is added on the server with ' +
+  "message-cp webhook add --url <url> --on <#channel | mention:<agent> | agent:<agent> | agent:*> --account <account>, and its deliveries show here once it fires.";
+const NO_DELIVERIES_ADMIN =
+  'No webhook deliveries yet: add a webhook from "Webhooks" under Admin in the sidebar, with its "Add a webhook" form, and its deliveries show here once it fires.';
 const NO_APPROVALS =
   "No approved clients yet: a client approved as one named agent, or as one that registers its own agents, appears here " +
   "once it connects through the server's authorization flow (serve --public-url), and its token is revoked on the server " +
@@ -1757,6 +1764,7 @@ function unmarked() {
   // The agents panel's buttons, confirmation and any new key go too.
   closeAgentPanel();
   if (lastAgents) show(lastAgents);
+  showNoDeliveries();
   if (openApprovals) {
     // The focus may be on a Revoke button or in the confirmation, which go, so it moves to the view's Close button.
     closeRevokeApproval();
@@ -3056,6 +3064,7 @@ async function checkToken() {
   // An admin person's agent and Revoke buttons show at once, not only from the next poll.
   if (lastAgents) show(lastAgents);
   if (openApprovals) drawApprovals(shownApprovals);
+  showNoDeliveries();
   showPicker();
   fillNew();
   fillChannel();
@@ -3894,6 +3903,17 @@ async function readMessages(token, signal, gen) {
   }
 }
 
+// What an empty deliveries log says to this token: the admin note only while meAdmin is set.
+function noDeliveries() {
+  return meAdmin ? NO_DELIVERIES_ADMIN : NO_DELIVERIES;
+}
+
+// Rewrites an open deliveries log's empty note when meAdmin changes, so it matches the sidebar at once, not only from the
+// next poll.
+function showNoDeliveries() {
+  if (openDeliveries && (logNote.textContent === NO_DELIVERIES || logNote.textContent === NO_DELIVERIES_ADMIN)) logNote.textContent = noDeliveries();
+}
+
 // Reads the newest PAGE webhook deliveries and replaces the ones the log holds: they come newest first, and a
 // delivery's attempts and status change, so each poll reads the one page again rather than appending. Any failure but
 // a refused token goes in the log's note, so it never stops the rest of the page refreshing.
@@ -3920,7 +3940,7 @@ async function readDeliveries(token, signal, gen) {
     deliveryCount.textContent = String(shown.length);
     logNote.textContent =
       shown.length === 0
-        ? NO_DELIVERIES
+        ? noDeliveries()
         : shown.length === PAGE
           ? "Only the newest " + PAGE + " deliveries are shown."
           : "";
