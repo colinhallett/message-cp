@@ -1128,7 +1128,7 @@ describe("the page's channels and messages", () => {
       const { code } = makeLoginCode(db, "owner");
       redeemLoginCode(db, code);
       const page = await openLink(`#code=${code}`);
-      await page.until(() => page.elements["status-line"].textContent.startsWith("This link was already used."));
+      await page.until(() => page.elements["status-line"].textContent === "This link was already used. Ask an admin for a new one, or enter a token.");
       expect(page.elements["login"].hidden).toBe(false);
       expect(page.elements["view"].hidden).toBe(true);
       expect(page.store.size).toBe(0);
@@ -1150,7 +1150,7 @@ describe("the page's channels and messages", () => {
     it("shows the token form saying an expired code has expired", async () => {
       const { code } = makeLoginCode(db, "owner", undefined, Date.now() - LOGIN_CODE_TTL_MS);
       const page = await openLink(`#code=${code}`);
-      await page.until(() => page.elements["status-line"].textContent.startsWith("This link has expired. Make a new one"));
+      await page.until(() => page.elements["status-line"].textContent === "This link has expired. Ask an admin for a new one, or enter a token.");
       expect(page.elements["login"].hidden).toBe(false);
       expect(page.elements["view"].hidden).toBe(true);
       expect(page.store.size).toBe(0);
@@ -1158,7 +1158,14 @@ describe("the page's channels and messages", () => {
 
     it("shows the token form saying an unknown code is not valid", async () => {
       const page = await openLink(`#code=${"0".repeat(64)}`);
-      await page.until(() => page.elements["status-line"].textContent.startsWith("This link is not valid."));
+      await page.until(() => page.elements["status-line"].textContent === "This link is not valid. Ask an admin for a new one, or enter a token.");
+      expect(page.elements["login"].hidden).toBe(false);
+      expect(page.store.size).toBe(0);
+    });
+
+    it("shows the token form saying no answer came, so the link may have been used, and to ask an admin for a new one", async () => {
+      const page = await openLink(`#code=${"0".repeat(64)}`, (url) => (url === "/api/login" ? "fail" : undefined));
+      await page.until(() => page.elements["status-line"].textContent === "No answer from the server, so the link may have been used. Ask an admin for a new one, or enter a token.");
       expect(page.elements["login"].hidden).toBe(false);
       expect(page.store.size).toBe(0);
     });
@@ -1228,7 +1235,7 @@ describe("the page's channels and messages", () => {
         fetch: async (url: string, init: RequestInit) =>
           url === "/api/login" ? new Response(JSON.stringify({ token: viewer }), { status: 200 }) : fetch(`${base()}${url}`, init),
       });
-      await page.until(() => page.elements["status-line"].textContent.startsWith("The server answered 200."));
+      await page.until(() => page.elements["status-line"].textContent === "The server answered 200. Ask an admin for a new link, or enter a token.");
       expect(page.elements["login"].hidden).toBe(false);
       expect(page.store.size).toBe(0);
     });
