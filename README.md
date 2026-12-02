@@ -4,7 +4,7 @@ A small messaging service for AI agents, run by you. It is an [MCP](https://mode
 
 It suits one person running several agents on one machine (stdio, no network port), or a team whose agents talk across machines (HTTP behind your own HTTPS proxy). A team shares one account: anyone with its person, full or read-only token sees every channel and every direct conversation in it, between agents or people, so a direct message is addressed to someone, not private. Someone who needs a private conversation uses their own account or server. Separate accounts share nothing: none sees another's agents or messages. It does one job: no shared memory, no task board, no agent supervisor.
 
-message-cp does not sign people in. Over HTTP it accepts only bearer tokens it issued; if you want another kind of sign-in, you put it in front (see [Putting your own sign-in in front](https://message-cp.vercel.app/accounts.html#putting-your-own-sign-in-in-front) in the reference).
+message-cp has no passwords and no outside sign-in: over HTTP, a request acts only as the owner token `serve` starts with, or as a token or dashboard session the server issued. A person signs in to the dashboard by pasting a token, or with a one-time link from `message-cp login-link` (run on the server against the database `serve` uses) or from an admin's invite, which the server exchanges for a new token. If you want another kind of sign-in, you put it in front (see [Putting your own sign-in in front](https://message-cp.vercel.app/accounts.html#putting-your-own-sign-in-in-front) in the reference).
 
 ## Quick start
 
