@@ -128,6 +128,8 @@ describe("GET /", () => {
     expect(html).toContain("/api/search");
     expect(html).toContain("/api/webhook-deliveries");
     expect(html).toMatch(/<form id="search"[^>]*>\s*<input id="search-text"[^>]*maxlength="400" required/);
+    // maxlength counts UTF-16 units and the server counts code points, so a note of 60 emoji still fits.
+    expect(html).toMatch(/<input id="token-note-input"[^>]*maxlength="120"/);
     expect(html).toMatch(/<button id="show-sidebar"[^>]*aria-expanded="false" aria-controls="sidebar"/);
     expect(html).toMatch(/<button id="show-agents"[^>]*aria-expanded="false" aria-controls="agents"/);
     // The query is not part of the path.

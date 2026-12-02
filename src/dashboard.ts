@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { INVITE_TTL_MS, MAX_SESSIONS_PER_TOKEN } from "./login.js";
+import { INVITE_TTL_MS, MAX_SESSIONS_PER_TOKEN, MAX_TOKEN_NOTE_LENGTH } from "./login.js";
 import { MAX_BODY_LENGTH } from "./messages.js";
 
 // The page served at GET / by `message-cp serve`. It holds no data and no token: it asks for a token, which it exchanges
@@ -5309,7 +5309,7 @@ export const DASHBOARD_HTML = `<!doctype html>
 <span id="token-agent-field" hidden><label for="token-agent">New agent's name</label>
 <input id="token-agent" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="blank for unbound"></span>
 <label for="token-note-input">Note</label>
-<input id="token-note-input" type="text" maxlength="60" autocomplete="off" placeholder="who or what it is for (optional)">
+<input id="token-note-input" type="text" maxlength="${2 * MAX_TOKEN_NOTE_LENGTH}" autocomplete="off" placeholder="who or what it is for (optional)">
 <button id="token-make" type="submit">Make token</button>
 </form>
 <p id="token-make-note" class="note" role="status"></p>
