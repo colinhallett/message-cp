@@ -37,14 +37,19 @@ afterEach(async () => {
 
 // What the page's empty panels say, and the sentence a person token adds to the channel list and the direct messages.
 const NO_AGENTS =
-  'No agents yet: one appears here once it registers with the register tool, using message-cp as an MCP server (the reference page "Add it to an MCP client", https://message-cp.vercel.app/clients.html#add-it-to-an-mcp-client, says how). ' +
+  "No agents yet: one appears here once a client is approved for it through the server's authorization flow (serve --public-url), " +
+  "once message-cp connect <agent> --url <public url> --account <account> makes it on the server, or once a session registers it with the register tool " +
+  '(the reference page "Add it to an MCP client", https://message-cp.vercel.app/clients.html#add-it-to-an-mcp-client, says how). ' +
   "Add a person on the server with: message-cp person add <name> --account <account>";
 const NO_CHANNELS = "No channels yet: an agent creates one with its first post there, using the post tool, or by joining it with the join_channel tool.";
 const NEW_CHANNEL = ' You can also start one from "New channel" above.';
 const NO_MESSAGES = "No direct messages yet: they appear here when an agent sends one with the send_message tool.";
 const NEW_MESSAGE = ' You can also start one from "New message" above.';
 const NO_DELIVERIES =
-  "No webhook deliveries yet: add a webhook on the server with message-cp webhook add --url <url> --on <#channel | mention:<agent> | agent:<agent> | agent:*>, and its deliveries show here once it fires.";
+  'No webhook deliveries yet: an admin person of the account adds a webhook from "Webhooks" under Admin in the dashboard, or it is added on the server with ' +
+  "message-cp webhook add --url <url> --on <#channel | mention:<agent> | agent:<agent> | agent:*> --account <account>, and its deliveries show here once it fires.";
+const NO_DELIVERIES_ADMIN =
+  'No webhook deliveries yet: add a webhook from "Webhooks" under Admin in the sidebar, with its "Add a webhook" form, and its deliveries show here once it fires.';
 const NO_INVITES = "No unused invites. One is listed here from when it is made until it is used, cancelled or expires.";
 const NO_APPROVALS =
   "No approved clients yet: a client approved as one named agent, or as one that registers its own agents, appears here once it connects through the server's authorization flow (serve --public-url), and its token is revoked on the server with message-cp token revoke <id> or, by an admin person, with its Revoke button here.";
@@ -3767,8 +3772,8 @@ describe("the page's webhook deliveries", () => {
   // status, answers a request with that status; "hang" answers only by failing when it is aborted, "fail" rejects,
   // "junk" answers 200 with a body this page cannot read and "nulls" a list it cannot read. "retired" answers a
   // delivery with a status the server never gives, "undated" a delivered one with no delivery time and "unnumbered"
-  // one with no id.
-  type Refusal = number | "hang" | "fail" | "junk" | "nulls" | "retired" | "undated" | "unnumbered";
+  // one with no id. A promise holds the request until it settles, then sends it to the server.
+  type Refusal = number | "hang" | "fail" | "junk" | "nulls" | "retired" | "undated" | "unnumbered" | Promise<void>;
   async function load(token: string, refuse: (url: string) => Refusal | undefined = () => undefined) {
     const html = await (await fetch(`${base()}/`)).text();
     const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
@@ -3789,6 +3794,7 @@ describe("the page's webhook deliveries", () => {
       fetch: (url: string, init: RequestInit) => {
         urls.push(url);
         const status = refuse(url);
+        if (status instanceof Promise) return status.then(() => fetch(`${base()}${url}`, init));
         if (status === "hang") return new Promise<Response>((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
         if (status === "fail") return Promise.reject(new TypeError("fetch failed"));
         if (status === "junk") return Promise.resolve(new Response("{", { status: 200 }));
@@ -3882,6 +3888,44 @@ describe("the page's webhook deliveries", () => {
     await page.poll();
     await page.until(() => page.polls.size === 1);
     expect(deliveryUrls(page.urls)).toEqual([]);
+  });
+
+  it("sends an admin person to the Webhooks entry when there are no deliveries, and every other token to both ways", async () => {
+    addPerson(db, "owner", "ana", true);
+    addPerson(db, "owner", "maria");
+    const ana = addToken(db, "owner", false, false, undefined, "ana").token;
+    const maria = addToken(db, "owner", false, false, undefined, "maria").token;
+    for (const [token, note] of [
+      [ana, NO_DELIVERIES_ADMIN],
+      [maria, NO_DELIVERIES],
+      [viewer, NO_DELIVERIES],
+      [OWNER_TOKEN, NO_DELIVERIES],
+    ]) {
+      const page = await load(token);
+      await page.openDeliveries();
+      await page.until(() => page.elements["log-note"].textContent === note && page.polls.size > 0);
+      // Only the admin person's sidebar has the "Webhooks" entry its note names.
+      expect(page.elements["webhook-entry"].children.length > 0).toBe(note === NO_DELIVERIES_ADMIN);
+    }
+    expect(NO_DELIVERIES_ADMIN).toContain('"Webhooks" under Admin');
+    expect(NO_DELIVERIES_ADMIN).toContain('"Add a webhook"');
+    expect(NO_DELIVERIES_ADMIN).not.toContain("message-cp webhook add");
+    expect(NO_DELIVERIES).toContain("message-cp webhook add");
+  });
+
+  it("rewrites an empty log's note once GET /api/token says the person is an admin, without waiting for a poll", async () => {
+    addPerson(db, "owner", "ana", true);
+    const ana = addToken(db, "owner", false, false, undefined, "ana").token;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const page = await load(ana, (url) => (url === "/api/token" ? held : undefined));
+    await page.openDeliveries();
+    // The deliveries are read before the page knows whose token it holds, so it says both ways.
+    await page.until(() => page.elements["log-note"].textContent === NO_DELIVERIES && page.polls.size > 0);
+    expect(page.elements["webhook-entry"].children).toHaveLength(0);
+    release();
+    await page.until(() => page.elements["log-note"].textContent === NO_DELIVERIES_ADMIN);
+    expect(page.elements["webhook-entry"].children).toHaveLength(1);
   });
 
   it("says when there are no deliveries and when only the newest 200 are shown", async () => {
@@ -4999,7 +5043,7 @@ describe("the page's posting", () => {
     });
 
     it("are fixed texts that name no account, agent, token or server address", () => {
-      for (const text of [NO_AGENTS, NO_CHANNELS, NEW_CHANNEL, NO_MESSAGES, NEW_MESSAGE, NO_DELIVERIES]) {
+      for (const text of [NO_AGENTS, NO_CHANNELS, NEW_CHANNEL, NO_MESSAGES, NEW_MESSAGE, NO_DELIVERIES, NO_DELIVERIES_ADMIN]) {
         // The published documentation's "Add it to an MCP client" is the one address a panel may name, in this exact phrase.
         const docs = '"Add it to an MCP client", https://message-cp.vercel.app/clients.html#add-it-to-an-mcp-client, says how)';
         expect(text.replaceAll(docs, "")).not.toMatch(/owner|127\.0\.0\.1|https?:|token/);
