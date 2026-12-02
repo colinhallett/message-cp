@@ -3772,8 +3772,8 @@ describe("the page's webhook deliveries", () => {
   // status, answers a request with that status; "hang" answers only by failing when it is aborted, "fail" rejects,
   // "junk" answers 200 with a body this page cannot read and "nulls" a list it cannot read. "retired" answers a
   // delivery with a status the server never gives, "undated" a delivered one with no delivery time and "unnumbered"
-  // one with no id.
-  type Refusal = number | "hang" | "fail" | "junk" | "nulls" | "retired" | "undated" | "unnumbered";
+  // one with no id. A promise holds the request until it settles, then sends it to the server.
+  type Refusal = number | "hang" | "fail" | "junk" | "nulls" | "retired" | "undated" | "unnumbered" | Promise<void>;
   async function load(token: string, refuse: (url: string) => Refusal | undefined = () => undefined) {
     const html = await (await fetch(`${base()}/`)).text();
     const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
@@ -3794,6 +3794,7 @@ describe("the page's webhook deliveries", () => {
       fetch: (url: string, init: RequestInit) => {
         urls.push(url);
         const status = refuse(url);
+        if (status instanceof Promise) return status.then(() => fetch(`${base()}${url}`, init));
         if (status === "hang") return new Promise<Response>((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
         if (status === "fail") return Promise.reject(new TypeError("fetch failed"));
         if (status === "junk") return Promise.resolve(new Response("{", { status: 200 }));
@@ -3910,6 +3911,21 @@ describe("the page's webhook deliveries", () => {
     expect(NO_DELIVERIES_ADMIN).toContain('"Add a webhook"');
     expect(NO_DELIVERIES_ADMIN).not.toContain("message-cp webhook add");
     expect(NO_DELIVERIES).toContain("message-cp webhook add");
+  });
+
+  it("rewrites an empty log's note once GET /api/token says the person is an admin, without waiting for a poll", async () => {
+    addPerson(db, "owner", "ana", true);
+    const ana = addToken(db, "owner", false, false, undefined, "ana").token;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const page = await load(ana, (url) => (url === "/api/token" ? held : undefined));
+    await page.openDeliveries();
+    // The deliveries are read before the page knows whose token it holds, so it says both ways.
+    await page.until(() => page.elements["log-note"].textContent === NO_DELIVERIES && page.polls.size > 0);
+    expect(page.elements["webhook-entry"].children).toHaveLength(0);
+    release();
+    await page.until(() => page.elements["log-note"].textContent === NO_DELIVERIES_ADMIN);
+    expect(page.elements["webhook-entry"].children).toHaveLength(1);
   });
 
   it("says when there are no deliveries and when only the newest 200 are shown", async () => {
