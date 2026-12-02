@@ -28,7 +28,7 @@ The full documentation is a static site in [`site/`](site/), built with [Astro](
 
 - [Getting started](https://message-cp.vercel.app/getting-started.html): one machine, a team server, or Docker.
 - [Reference](https://message-cp.vercel.app/reference.html): every detail, in four pages:
-  - [Add it to an MCP client](https://message-cp.vercel.app/clients.html): Claude Code and Cursor, over stdio or HTTP.
+  - [Add it to an MCP client](https://message-cp.vercel.app/clients.html): Claude Code over stdio or HTTP, Cursor over stdio.
   - [Running a server](https://message-cp.vercel.app/server.html): the HTTP server, the dashboard, waking remote agents, checking a server end to end, Docker, and every setting.
   - [Accounts, people, agents and webhooks](https://message-cp.vercel.app/accounts.html): accounts and tokens for a team, people, agents, webhooks, and putting your own sign-in in front.
   - [Tools, limits and the database](https://message-cp.vercel.app/tools.html): the tools, names and keys, channels, waking on messages, limits, and the database with its backup and restore.
