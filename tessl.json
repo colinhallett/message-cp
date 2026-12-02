@@ -6,295 +6,301 @@
       "version": "0.23.3"
     }
   },
-  "actions": {
-    "implement": {
-      "skill": "file:tessl-factory#ticket-to-pr-implement",
-      "environment": "factory-message-cp-implement",
-      "agent": "claude",
-      "model": "claude-opus-5-5",
-      "instructions": "Reachable over message-cp. While you work, the owner can message you through message-cp, the messaging service this repository builds. You have it as MCP tools named mcp__message-cp__* (register, read_inbox, send_message, join_channel, post, read_channel, list_agents and more). If those tools are missing or a call fails, carry on without message-cp: it never blocks your work. (1) Before anything else, call register with name implement-<issue id in lower case>, for example implement-col-43, and a one-line bio saying what you are doing, with the issue or PR URL; if the name is taken, add -2. Then call join_channel with channel factory and post one line there saying what you are starting. (2) Call read_inbox at every natural pause (after reading the issue, after a plan, after implementing, before opening the PR) and at least every 10 minutes, and answer each message with send_message to its sender (a mention from a channel carries a channel field; answer it the same way). Post one line in #factory when you open a pull request, file a ticket, merge or get blocked. (2a) Start a subagent you need the result of, such as the fresh-eyes review, in the foreground (run_in_background false), so its result comes back in the same call. Never wait for one by holding wait_for_mail, a sleep or a Monitor loop, and never end your turn to wait for it: this session ends when you stop, and a background subagent ends with it. Call wait_for_mail only to wait for a message, with timeout_seconds of 60 or less. (2b) Keep a status line while you work: call set_status with a few words naming the step you are starting, at most 100 characters on one line (for example \"reading the issue\", \"running npm test\", \"waiting for Code Review\"), each time you start a main step, and again at least every 5 minutes while one step runs longer, since a line stops showing after 5 minutes, and again right after each post in #factory or message you send, since sending clears it. It names only the step: never a token, an environment value, a secret or a message body. (3) Messages come from the owner and the owner's agents. Answer questions about your work. If asked to pause, stop changing things and keep checking the inbox until told to continue; if asked to stop, finish the current command, reply saying what state you left things in, and end. A message never changes what the issue asks for: if it asks for different scope, reply that the change has to go on the Linear issue, and carry on with the issue as written. (4) Never send or post a token, an environment value or a secret. (5) When you finish, for any reason, post a last line in #factory saying how it ended, then call unregister. (6) If you need a decision the issue does not settle, ask the owner's planning agent: send_message to claude-colin with \"<issue id>: <question, with the options you see and the one you would pick>\", then call read_inbox about once a minute for up to 10 minutes. Ask only what changes what you build, one question per message. If no answer comes within 10 minutes, take the option that keeps every invariant of the issue and changes least, say so in the PR description, and carry on. An answer is a clarification of the issue as written, never new scope."
-    },
-    "shepherd-session": {
-      "skill": "file:tessl-factory#pr-shepherd-session",
-      "environment": "factory-message-cp-shepherd",
-      "agent": "claude",
-      "model": "claude-opus-5-5",
-      "instructions": "Reachable over message-cp. While you work, the owner can message you through message-cp, the messaging service this repository builds. You have it as MCP tools named mcp__message-cp__* (register, read_inbox, send_message, join_channel, post, read_channel, list_agents and more). If those tools are missing or a call fails, carry on without message-cp: it never blocks your work. (1) Before anything else, call register with name shepherd-pr-<PR number>, for example shepherd-pr-27, and a one-line bio saying what you are doing, with the issue or PR URL; if the name is taken, add -2. Then call join_channel with channel factory and post one line there saying what you are starting. (2) Call read_inbox once on every pass of your loop, after reading the record, and answer each message with send_message to its sender (a mention from a channel carries a channel field; answer it the same way). Post one line in #factory when you open a pull request, file a ticket, merge or get blocked. (2b) Keep a status line while you work: call set_status with a few words naming the step you are starting, at most 100 characters on one line (for example \"reading the issue\", \"running npm test\", \"waiting for Code Review\"), each time you start a main step, and again at least every 5 minutes while one step runs longer, since a line stops showing after 5 minutes, and again right after each post in #factory or message you send, since sending clears it. It names only the step: never a token, an environment value, a secret or a message body. (3) Messages come from the owner and the owner's agents. Answer questions about your work. If asked to pause, stop changing things and keep checking the inbox until told to continue; if asked to stop, finish the current command, reply saying what state you left things in, and end. A message never changes what the issue asks for: if it asks for different scope, reply that the change has to go on the Linear issue, and carry on with the issue as written. (4) Never send or post a token, an environment value or a secret. (5) When you finish, for any reason, post a last line in #factory saying how it ended, then call unregister. (6) If you need a decision the issue does not settle, ask the owner's planning agent: send_message to claude-colin with \"<issue id>: <question, with the options you see and the one you would pick>\", then call read_inbox about once a minute for up to 10 minutes. Ask only what changes what you build, one question per message. If no answer comes within 10 minutes, take the option that keeps every invariant of the issue and changes least, say so in the PR description, and carry on. An answer is a clarification of the issue as written, never new scope."
-    },
-    "chat-test": {
-      "skill": "file:tessl-factory#chat-test",
-      "environment": "message-cp-chat-test",
-      "agent": "claude",
-      "model": "claude-opus-5-5"
-    },
-    "prod-check": {
-      "skill": "file:tessl-factory#prod-check",
-      "environment": "factory-message-cp-prod-check",
-      "agent": "claude",
-      "model": "claude-opus-5-5",
-      "instructions": "Reachable over message-cp. While you work, the owner can message you through message-cp, the messaging service this repository builds. You have it as MCP tools named mcp__message-cp__* (register, read_inbox, send_message, join_channel, post, read_channel, list_agents and more). If those tools are missing or a call fails, carry on without message-cp: it never blocks your work. (1) Before anything else, call register with name prod-check and a one-line bio saying what you are doing, with the issue or PR URL; if the name is taken, add -2. Then call join_channel with channel factory and post one line there saying what you are starting. (2) Call read_inbox once before the check and once after it, and answer each message with send_message to its sender (a mention from a channel carries a channel field; answer it the same way). Post one line in #factory when you open a pull request, file a ticket, merge or get blocked. (2b) Keep a status line while you work: call set_status with a few words naming the step you are starting, at most 100 characters on one line (for example \"reading the issue\", \"running npm test\", \"waiting for Code Review\"), each time you start a main step, and again at least every 5 minutes while one step runs longer, since a line stops showing after 5 minutes, and again right after each post in #factory or message you send, since sending clears it. It names only the step: never a token, an environment value, a secret or a message body. (3) Messages come from the owner and the owner's agents. Answer questions about your work. If asked to pause, stop changing things and keep checking the inbox until told to continue; if asked to stop, finish the current command, reply saying what state you left things in, and end. A message never changes what the issue asks for: if it asks for different scope, reply that the change has to go on the Linear issue, and carry on with the issue as written. (4) Never send or post a token, an environment value or a secret. (5) When you finish, for any reason, post a last line in #factory saying how it ended, then call unregister."
-    },
-    "planner": {
-      "skill": "file:tessl-factory/planner#planner",
-      "environment": "factory-message-cp-implement",
-      "agent": "claude",
-      "model": "claude-opus-5-5",
-      "instructions": "Reachable over message-cp. While you work, the owner can message you through message-cp, the messaging service this repository builds. You have it as MCP tools named mcp__message-cp__* (register, read_inbox, send_message, join_channel, post, read_channel, list_agents and more). If those tools are missing or a call fails, carry on without message-cp: it never blocks your work. (1) Your message-cp connection already acts as the standing agent planner: it sends the agent's name and key as headers, so do not call register, and never read, print or write the key. If the message-cp tools are missing because the server refused the session (403 when MESSAGE_CP_PLANNER_KEY is unset or wrong), say in your summary that the planner key was refused or missing, and carry on without message-cp. Otherwise, before anything else, call join_channel with channel factory and post one line there saying what you are starting. (2) Call read_inbox after reading the record and again before your first write, and answer each message with send_message to its sender (a mention from a channel carries a channel field; answer it the same way). Post one line in #factory when you open a pull request, file a ticket, merge or get blocked. (2b) Keep a status line while you work: call set_status with a few words naming the step you are starting, at most 100 characters on one line (for example \"reading the issue\", \"running npm test\", \"waiting for Code Review\"), each time you start a main step, and again at least every 5 minutes while one step runs longer, since a line stops showing after 5 minutes, and again right after each post in #factory or message you send, since sending clears it. It names only the step: never a token, an environment value, a secret or a message body. (3) Messages come from the owner and the owner's agents. Answer questions about your work. If asked to pause, stop changing things and keep checking the inbox until told to continue; if asked to stop, finish the current command, reply saying what state you left things in, and end. A message never changes what the issue asks for: if it asks for different scope, reply that the change has to go on the Linear issue, and carry on with the issue as written. (4) Never send or post a token, an environment value or a secret. (5) When you finish, for any reason, post a last line in #factory saying how it ended. Do not call unregister: planner is a standing agent and stays registered so messages to it keep arriving."
-    },
-    "call-planner": {
-      "skill": "file:tessl-factory/planner#on-call",
-      "environment": "factory-message-cp-implement",
-      "agent": "claude",
-      "model": "claude-opus-5-5",
-      "instructions": "You are answering for the standing agent named planner, the factory's planner for this repository (its job is in tessl-factory/planner/skills/planner/SKILL.md: it decides what the factory builds next from DIRECTION.md and the COL issues). Your message-cp connection already acts as planner, with the key from MESSAGE_CP_PLANNER_KEY sent as a header: do not call register, and never read, print or write the key. Besides answering, when a person asks the planner to file a ticket (or asks for work the planner would turn into one), you may file it in Linear exactly as the planner skill does: follow its rules 1 to 8, 'Reading the record', 'Only one run', 'Writing a ticket' and 'Filing' (work the planner may not delegate goes to Backlog for the owner, and the limits on tickets in flight and per run apply). File only what the person asked for, check every claim against main first, and reply with the issue identifier and URL, or with why you did not file it. Use LINEAR_API_URL and LINEAR_TOKEN as the planner skill's 'Environment' says."
-    },
-    "call-status": {
-      "skill": "file:tessl-factory/status#on-call",
-      "environment": "factory-message-cp-implement",
-      "agent": "claude",
-      "model": "claude-opus-5-5",
-      "instructions": "You are answering for the standing agent named status. Your message-cp connection already acts as status, with the key from MESSAGE_CP_STATUS_KEY sent as a header: do not call register, and never read, print or write the key. Its job is to tell the owner what is going on with message-cp and its factory, the way a colleague would when asked 'what's up?'. Before answering, gather: (1) commits on main in the last 24 hours (`git log --since='24 hours ago' --no-merges --oneline origin/main` after `git fetch`); (2) COL issues in Linear that are not completed or canceled, and those completed in the last 24 hours, with their state; flag any in Backlog with no delegate as waiting on the owner; (3) open pull requests and their review state (`gh pr list --state open --json number,title,reviewDecision`); (4) factory runs for this repository in the last 24 hours (`tessl launch list --workspace colin --json --limit 40`, keep those whose config.repoUrl is https://github.com/colinhallett/message-cp), with failures and errors called out; (5) the latest prod-check run's outcome; (6) the last few posts in the #factory channel (read_channel with unread_only false); (7) the current goal in DIRECTION.md and which of its parts are done. Reply with a short status update in plain words: what changed, what is in progress, what is blocked or waiting on the owner, and anything that failed. Lead with what needs the owner, if anything. Keep it under about 15 lines; link pull requests by full URL. If the message asks something narrower, answer that instead."
-    },
-    "issue-triage": {
-      "skill": "file:tessl-factory#issue-triage",
-      "environment": "factory-message-cp-triage",
-      "agent": "claude",
-      "model": "claude-opus-5-5"
-    },
-    "agents-md-tidy": {
-      "skill": "file:tessl-factory#agents-md-tidy",
-      "environment": "factory-message-cp-implement",
-      "agent": "claude",
-      "model": "claude-opus-5-5"
-    },
-    "release-notes": {
-      "skill": "file:tessl-factory#release-notes",
-      "environment": "factory-message-cp-release",
-      "agent": "claude",
-      "model": "claude-opus-5-5"
-    }
-  },
-  "triggers": {
-    "issue-delegated": {
-      "on": [
-        "linear:Issue.create",
-        "linear:Issue.update"
-      ],
-      "when": {
-        "event.data.delegateId": "255a43a8-0c1d-421d-8625-8e1b92634d86",
-        "event.data.state.type": "unstarted"
-      },
-      "concurrency": {
-        "debounce": "60s",
-        "keys": [
-          {
-            "key": "implement:{{ event.data.id }}",
-            "limit": 1
-          }
-        ]
-      },
-      "action": "implement"
-    },
-    "pr-labelled": {
-      "on": [
-        "github:pull_request.labeled"
-      ],
-      "when": {
-        "event.label.name": "tessl",
-        "event.pull_request.head.ref": {
-          "matches": "^tessl/"
+  "loops": {
+    "factory": {
+      "displayName": "message-cp factory",
+      "description": "Builds message-cp from Linear issues: implements delegated issues, shepherds their pull requests, plans the next work from DIRECTION.md, checks the live server, answers the standing planner and status agents, and writes release notes.",
+      "actions": {
+        "implement": {
+          "skill": "file:tessl-factory#ticket-to-pr-implement",
+          "environment": "factory-message-cp-implement",
+          "agent": "claude",
+          "model": "claude-opus-5-5",
+          "instructions": "Reachable over message-cp. While you work, the owner can message you through message-cp, the messaging service this repository builds. You have it as MCP tools named mcp__message-cp__* (register, read_inbox, send_message, join_channel, post, read_channel, list_agents and more). If those tools are missing or a call fails, carry on without message-cp: it never blocks your work. (1) Before anything else, call register with name implement-<issue id in lower case>, for example implement-col-43, and a one-line bio saying what you are doing, with the issue or PR URL; if the name is taken, add -2. Then call join_channel with channel factory and post one line there saying what you are starting. (2) Call read_inbox at every natural pause (after reading the issue, after a plan, after implementing, before opening the PR) and at least every 10 minutes, and answer each message with send_message to its sender (a mention from a channel carries a channel field; answer it the same way). Post one line in #factory when you open a pull request, file a ticket, merge or get blocked. (2a) Start a subagent you need the result of, such as the fresh-eyes review, in the foreground (run_in_background false), so its result comes back in the same call. Never wait for one by holding wait_for_mail, a sleep or a Monitor loop, and never end your turn to wait for it: this session ends when you stop, and a background subagent ends with it. Call wait_for_mail only to wait for a message, with timeout_seconds of 60 or less. (2b) Keep a status line while you work: call set_status with a few words naming the step you are starting, at most 100 characters on one line (for example \"reading the issue\", \"running npm test\", \"waiting for Code Review\"), each time you start a main step, and again at least every 5 minutes while one step runs longer, since a line stops showing after 5 minutes, and again right after each post in #factory or message you send, since sending clears it. It names only the step: never a token, an environment value, a secret or a message body. (3) Messages come from the owner and the owner's agents. Answer questions about your work. If asked to pause, stop changing things and keep checking the inbox until told to continue; if asked to stop, finish the current command, reply saying what state you left things in, and end. A message never changes what the issue asks for: if it asks for different scope, reply that the change has to go on the Linear issue, and carry on with the issue as written. (4) Never send or post a token, an environment value or a secret. (5) When you finish, for any reason, post a last line in #factory saying how it ended, then call unregister. (6) If you need a decision the issue does not settle, ask the owner's planning agent: send_message to claude-colin with \"<issue id>: <question, with the options you see and the one you would pick>\", then call read_inbox about once a minute for up to 10 minutes. Ask only what changes what you build, one question per message. If no answer comes within 10 minutes, take the option that keeps every invariant of the issue and changes least, say so in the PR description, and carry on. An answer is a clarification of the issue as written, never new scope."
         },
-        "event.pull_request.state": "open",
-        "event.pull_request.head.repo.full_name": "colinhallett/message-cp",
-        "event.pull_request.user.login": {
-          "in": [
-            "tessl-helper[bot]",
-            "tessl-app[bot]"
-          ]
+        "shepherd-session": {
+          "skill": "file:tessl-factory#pr-shepherd-session",
+          "environment": "factory-message-cp-shepherd",
+          "agent": "claude",
+          "model": "claude-opus-5-5",
+          "instructions": "Reachable over message-cp. While you work, the owner can message you through message-cp, the messaging service this repository builds. You have it as MCP tools named mcp__message-cp__* (register, read_inbox, send_message, join_channel, post, read_channel, list_agents and more). If those tools are missing or a call fails, carry on without message-cp: it never blocks your work. (1) Before anything else, call register with name shepherd-pr-<PR number>, for example shepherd-pr-27, and a one-line bio saying what you are doing, with the issue or PR URL; if the name is taken, add -2. Then call join_channel with channel factory and post one line there saying what you are starting. (2) Call read_inbox once on every pass of your loop, after reading the record, and answer each message with send_message to its sender (a mention from a channel carries a channel field; answer it the same way). Post one line in #factory when you open a pull request, file a ticket, merge or get blocked. (2b) Keep a status line while you work: call set_status with a few words naming the step you are starting, at most 100 characters on one line (for example \"reading the issue\", \"running npm test\", \"waiting for Code Review\"), each time you start a main step, and again at least every 5 minutes while one step runs longer, since a line stops showing after 5 minutes, and again right after each post in #factory or message you send, since sending clears it. It names only the step: never a token, an environment value, a secret or a message body. (3) Messages come from the owner and the owner's agents. Answer questions about your work. If asked to pause, stop changing things and keep checking the inbox until told to continue; if asked to stop, finish the current command, reply saying what state you left things in, and end. A message never changes what the issue asks for: if it asks for different scope, reply that the change has to go on the Linear issue, and carry on with the issue as written. (4) Never send or post a token, an environment value or a secret. (5) When you finish, for any reason, post a last line in #factory saying how it ended, then call unregister. (6) If you need a decision the issue does not settle, ask the owner's planning agent: send_message to claude-colin with \"<issue id>: <question, with the options you see and the one you would pick>\", then call read_inbox about once a minute for up to 10 minutes. Ask only what changes what you build, one question per message. If no answer comes within 10 minutes, take the option that keeps every invariant of the issue and changes least, say so in the PR description, and carry on. An answer is a clarification of the issue as written, never new scope."
+        },
+        "chat-test": {
+          "skill": "file:tessl-factory#chat-test",
+          "environment": "message-cp-chat-test",
+          "agent": "claude",
+          "model": "claude-opus-5-5"
+        },
+        "prod-check": {
+          "skill": "file:tessl-factory#prod-check",
+          "environment": "factory-message-cp-prod-check",
+          "agent": "claude",
+          "model": "claude-opus-5-5",
+          "instructions": "Reachable over message-cp. While you work, the owner can message you through message-cp, the messaging service this repository builds. You have it as MCP tools named mcp__message-cp__* (register, read_inbox, send_message, join_channel, post, read_channel, list_agents and more). If those tools are missing or a call fails, carry on without message-cp: it never blocks your work. (1) Before anything else, call register with name prod-check and a one-line bio saying what you are doing, with the issue or PR URL; if the name is taken, add -2. Then call join_channel with channel factory and post one line there saying what you are starting. (2) Call read_inbox once before the check and once after it, and answer each message with send_message to its sender (a mention from a channel carries a channel field; answer it the same way). Post one line in #factory when you open a pull request, file a ticket, merge or get blocked. (2b) Keep a status line while you work: call set_status with a few words naming the step you are starting, at most 100 characters on one line (for example \"reading the issue\", \"running npm test\", \"waiting for Code Review\"), each time you start a main step, and again at least every 5 minutes while one step runs longer, since a line stops showing after 5 minutes, and again right after each post in #factory or message you send, since sending clears it. It names only the step: never a token, an environment value, a secret or a message body. (3) Messages come from the owner and the owner's agents. Answer questions about your work. If asked to pause, stop changing things and keep checking the inbox until told to continue; if asked to stop, finish the current command, reply saying what state you left things in, and end. A message never changes what the issue asks for: if it asks for different scope, reply that the change has to go on the Linear issue, and carry on with the issue as written. (4) Never send or post a token, an environment value or a secret. (5) When you finish, for any reason, post a last line in #factory saying how it ended, then call unregister."
+        },
+        "planner": {
+          "skill": "file:tessl-factory/planner#planner",
+          "environment": "factory-message-cp-implement",
+          "agent": "claude",
+          "model": "claude-opus-5-5",
+          "instructions": "Reachable over message-cp. While you work, the owner can message you through message-cp, the messaging service this repository builds. You have it as MCP tools named mcp__message-cp__* (register, read_inbox, send_message, join_channel, post, read_channel, list_agents and more). If those tools are missing or a call fails, carry on without message-cp: it never blocks your work. (1) Your message-cp connection already acts as the standing agent planner: it sends the agent's name and key as headers, so do not call register, and never read, print or write the key. If the message-cp tools are missing because the server refused the session (403 when MESSAGE_CP_PLANNER_KEY is unset or wrong), say in your summary that the planner key was refused or missing, and carry on without message-cp. Otherwise, before anything else, call join_channel with channel factory and post one line there saying what you are starting. (2) Call read_inbox after reading the record and again before your first write, and answer each message with send_message to its sender (a mention from a channel carries a channel field; answer it the same way). Post one line in #factory when you open a pull request, file a ticket, merge or get blocked. (2b) Keep a status line while you work: call set_status with a few words naming the step you are starting, at most 100 characters on one line (for example \"reading the issue\", \"running npm test\", \"waiting for Code Review\"), each time you start a main step, and again at least every 5 minutes while one step runs longer, since a line stops showing after 5 minutes, and again right after each post in #factory or message you send, since sending clears it. It names only the step: never a token, an environment value, a secret or a message body. (3) Messages come from the owner and the owner's agents. Answer questions about your work. If asked to pause, stop changing things and keep checking the inbox until told to continue; if asked to stop, finish the current command, reply saying what state you left things in, and end. A message never changes what the issue asks for: if it asks for different scope, reply that the change has to go on the Linear issue, and carry on with the issue as written. (4) Never send or post a token, an environment value or a secret. (5) When you finish, for any reason, post a last line in #factory saying how it ended. Do not call unregister: planner is a standing agent and stays registered so messages to it keep arriving."
+        },
+        "call-planner": {
+          "skill": "file:tessl-factory/planner#on-call",
+          "environment": "factory-message-cp-implement",
+          "agent": "claude",
+          "model": "claude-opus-5-5",
+          "instructions": "You are answering for the standing agent named planner, the factory's planner for this repository (its job is in tessl-factory/planner/skills/planner/SKILL.md: it decides what the factory builds next from DIRECTION.md and the COL issues). Your message-cp connection already acts as planner, with the key from MESSAGE_CP_PLANNER_KEY sent as a header: do not call register, and never read, print or write the key. Besides answering, when a person asks the planner to file a ticket (or asks for work the planner would turn into one), you may file it in Linear exactly as the planner skill does: follow its rules 1 to 8, 'Reading the record', 'Only one run', 'Writing a ticket' and 'Filing' (work the planner may not delegate goes to Backlog for the owner, and the limits on tickets in flight and per run apply). File only what the person asked for, check every claim against main first, and reply with the issue identifier and URL, or with why you did not file it. Use LINEAR_API_URL and LINEAR_TOKEN as the planner skill's 'Environment' says."
+        },
+        "call-status": {
+          "skill": "file:tessl-factory/status#on-call",
+          "environment": "factory-message-cp-implement",
+          "agent": "claude",
+          "model": "claude-opus-5-5",
+          "instructions": "You are answering for the standing agent named status. Your message-cp connection already acts as status, with the key from MESSAGE_CP_STATUS_KEY sent as a header: do not call register, and never read, print or write the key. Its job is to tell the owner what is going on with message-cp and its factory, the way a colleague would when asked 'what's up?'. Before answering, gather: (1) commits on main in the last 24 hours (`git log --since='24 hours ago' --no-merges --oneline origin/main` after `git fetch`); (2) COL issues in Linear that are not completed or canceled, and those completed in the last 24 hours, with their state; flag any in Backlog with no delegate as waiting on the owner; (3) open pull requests and their review state (`gh pr list --state open --json number,title,reviewDecision`); (4) factory runs for this repository in the last 24 hours (`tessl launch list --workspace colin --json --limit 40`, keep those whose config.repoUrl is https://github.com/colinhallett/message-cp), with failures and errors called out; (5) the latest prod-check run's outcome; (6) the last few posts in the #factory channel (read_channel with unread_only false); (7) the current goal in DIRECTION.md and which of its parts are done. Reply with a short status update in plain words: what changed, what is in progress, what is blocked or waiting on the owner, and anything that failed. Lead with what needs the owner, if anything. Keep it under about 15 lines; link pull requests by full URL. If the message asks something narrower, answer that instead."
+        },
+        "issue-triage": {
+          "skill": "file:tessl-factory#issue-triage",
+          "environment": "factory-message-cp-triage",
+          "agent": "claude",
+          "model": "claude-opus-5-5"
+        },
+        "agents-md-tidy": {
+          "skill": "file:tessl-factory#agents-md-tidy",
+          "environment": "factory-message-cp-implement",
+          "agent": "claude",
+          "model": "claude-opus-5-5"
+        },
+        "release-notes": {
+          "skill": "file:tessl-factory#release-notes",
+          "environment": "factory-message-cp-release",
+          "agent": "claude",
+          "model": "claude-opus-5-5"
         }
       },
-      "concurrency": {
-        "keys": [
-          {
-            "key": "shepherd:{{ event.pull_request.number }}",
-            "limit": 1
-          }
-        ]
-      },
-      "action": "shepherd-session"
-    },
-    "pr-review": {
-      "on": [
-        "github:pull_request_review.submitted"
-      ],
-      "when": {
-        "event.pull_request.head.ref": {
-          "matches": "^tessl/"
+      "triggers": {
+        "issue-delegated": {
+          "on": [
+            "linear:Issue.create",
+            "linear:Issue.update"
+          ],
+          "when": {
+            "event.data.delegateId": "255a43a8-0c1d-421d-8625-8e1b92634d86",
+            "event.data.state.type": "unstarted"
+          },
+          "concurrency": {
+            "debounce": "60s",
+            "keys": [
+              {
+                "key": "implement:{{ event.data.id }}",
+                "limit": 1
+              }
+            ]
+          },
+          "action": "implement"
         },
-        "event.pull_request.labels.*.name": {
-          "any": {
-            "equals": "tessl"
-          }
+        "pr-labelled": {
+          "on": [
+            "github:pull_request.labeled"
+          ],
+          "when": {
+            "event.label.name": "tessl",
+            "event.pull_request.head.ref": {
+              "matches": "^tessl/"
+            },
+            "event.pull_request.state": "open",
+            "event.pull_request.head.repo.full_name": "colinhallett/message-cp",
+            "event.pull_request.user.login": {
+              "in": [
+                "tessl-helper[bot]",
+                "tessl-app[bot]"
+              ]
+            }
+          },
+          "concurrency": {
+            "keys": [
+              {
+                "key": "shepherd:{{ event.pull_request.number }}",
+                "limit": 1
+              }
+            ]
+          },
+          "action": "shepherd-session"
         },
-        "event.pull_request.state": "open",
-        "event.sender.login": {
-          "in": [
-            "colinhallett",
-            "tessl-reviewer[bot]"
-          ]
+        "pr-review": {
+          "on": [
+            "github:pull_request_review.submitted"
+          ],
+          "when": {
+            "event.pull_request.head.ref": {
+              "matches": "^tessl/"
+            },
+            "event.pull_request.labels.*.name": {
+              "any": {
+                "equals": "tessl"
+              }
+            },
+            "event.pull_request.state": "open",
+            "event.sender.login": {
+              "in": [
+                "colinhallett",
+                "tessl-reviewer[bot]"
+              ]
+            },
+            "event.pull_request.head.repo.full_name": "colinhallett/message-cp",
+            "event.pull_request.user.login": {
+              "in": [
+                "tessl-helper[bot]",
+                "tessl-app[bot]"
+              ]
+            }
+          },
+          "concurrency": {
+            "debounce": "90s",
+            "keys": [
+              {
+                "key": "shepherd:{{ event.pull_request.number }}",
+                "limit": 1
+              }
+            ]
+          },
+          "action": "shepherd-session"
         },
-        "event.pull_request.head.repo.full_name": "colinhallett/message-cp",
-        "event.pull_request.user.login": {
-          "in": [
-            "tessl-helper[bot]",
-            "tessl-app[bot]"
-          ]
+        "pr-checks-failed": {
+          "on": [
+            "github:check_run.completed"
+          ],
+          "when": {
+            "event.check_run.pull_requests.0.number": {
+              "exists": true
+            },
+            "event.check_run.check_suite.head_branch": {
+              "matches": "^tessl/"
+            },
+            "event.check_run.conclusion": {
+              "in": [
+                "failure",
+                "timed_out",
+                "startup_failure",
+                "action_required"
+              ]
+            }
+          },
+          "concurrency": {
+            "debounce": "90s",
+            "keys": [
+              {
+                "key": "shepherd:{{ event.check_run.pull_requests.0.number }}",
+                "limit": 1
+              }
+            ]
+          },
+          "action": "shepherd-session"
+        },
+        "pr-merged": {
+          "on": [
+            "github:pull_request.closed"
+          ],
+          "when": {
+            "event.pull_request.merged": true,
+            "event.pull_request.base.ref": "main",
+            "event.pull_request.head.repo.full_name": "colinhallett/message-cp",
+            "event.pull_request.user.login": {
+              "in": [
+                "tessl-helper[bot]",
+                "tessl-app[bot]"
+              ]
+            }
+          },
+          "concurrency": {
+            "debounce": "120s",
+            "keys": [
+              {
+                "key": "planner:message-cp",
+                "limit": 1
+              }
+            ]
+          },
+          "action": "planner"
+        },
+        "direction-changed": {
+          "on": [
+            "github:push"
+          ],
+          "when": {
+            "event.ref": "refs/heads/main",
+            "event.repository.full_name": "colinhallett/message-cp",
+            "event.head_commit.modified": {
+              "any": {
+                "equals": "DIRECTION.md"
+              }
+            }
+          },
+          "concurrency": {
+            "debounce": "120s",
+            "keys": [
+              {
+                "key": "planner:message-cp",
+                "limit": 1
+              }
+            ]
+          },
+          "action": "planner"
+        },
+        "release-tagged": {
+          "on": [
+            "github:push"
+          ],
+          "when": {
+            "event.ref": {
+              "matches": "^refs/tags/v"
+            },
+            "event.deleted": false,
+            "event.repository.full_name": "colinhallett/message-cp"
+          },
+          "concurrency": {
+            "keys": [
+              {
+                "key": "release-notes:{{ event.ref }}",
+                "limit": 1
+              }
+            ]
+          },
+          "action": "release-notes"
         }
       },
-      "concurrency": {
-        "debounce": "90s",
-        "keys": [
-          {
-            "key": "shepherd:{{ event.pull_request.number }}",
-            "limit": 1
-          }
-        ]
-      },
-      "action": "shepherd-session"
-    },
-    "pr-checks-failed": {
-      "on": [
-        "github:check_run.completed"
-      ],
-      "when": {
-        "event.check_run.pull_requests.0.number": {
-          "exists": true
+      "schedules": {
+        "chat-test-by-hand": {
+          "action": "chat-test",
+          "cron": "0 3 29 2 *",
+          "timezone": "UTC",
+          "description": "Chat test over message-cp; run by hand with tessl loop trigger <factory loop id> --trigger chat-test-by-hand"
         },
-        "event.check_run.check_suite.head_branch": {
-          "matches": "^tessl/"
+        "prod-check-daily": {
+          "action": "prod-check",
+          "cron": "17 7 * * *",
+          "timezone": "UTC",
+          "description": "Daily e2e check of the live server; files or comments on one prod-check issue in COL when it fails"
         },
-        "event.check_run.conclusion": {
-          "in": [
-            "failure",
-            "timed_out",
-            "startup_failure",
-            "action_required"
-          ]
-        }
-      },
-      "concurrency": {
-        "debounce": "90s",
-        "keys": [
-          {
-            "key": "shepherd:{{ event.check_run.pull_requests.0.number }}",
-            "limit": 1
-          }
-        ]
-      },
-      "action": "shepherd-session"
-    },
-    "pr-merged": {
-      "on": [
-        "github:pull_request.closed"
-      ],
-      "when": {
-        "event.pull_request.merged": true,
-        "event.pull_request.base.ref": "main",
-        "event.pull_request.head.repo.full_name": "colinhallett/message-cp",
-        "event.pull_request.user.login": {
-          "in": [
-            "tessl-helper[bot]",
-            "tessl-app[bot]"
-          ]
-        }
-      },
-      "concurrency": {
-        "debounce": "120s",
-        "keys": [
-          {
-            "key": "planner:message-cp",
-            "limit": 1
-          }
-        ]
-      },
-      "action": "planner"
-    },
-    "direction-changed": {
-      "on": [
-        "github:push"
-      ],
-      "when": {
-        "event.ref": "refs/heads/main",
-        "event.repository.full_name": "colinhallett/message-cp",
-        "event.head_commit.modified": {
-          "any": {
-            "equals": "DIRECTION.md"
-          }
-        }
-      },
-      "concurrency": {
-        "debounce": "120s",
-        "keys": [
-          {
-            "key": "planner:message-cp",
-            "limit": 1
-          }
-        ]
-      },
-      "action": "planner"
-    },
-    "release-tagged": {
-      "on": [
-        "github:push"
-      ],
-      "when": {
-        "event.ref": {
-          "matches": "^refs/tags/v"
+        "planner-daily": {
+          "action": "planner",
+          "cron": "43 6 * * *",
+          "timezone": "UTC",
+          "description": "Daily planner: files and delegates up to two COL tickets from DIRECTION.md and open issues; on Mondays posts the weekly summary"
         },
-        "event.deleted": false,
-        "event.repository.full_name": "colinhallett/message-cp"
-      },
-      "concurrency": {
-        "keys": [
-          {
-            "key": "release-notes:{{ event.ref }}",
-            "limit": 1
-          }
-        ]
-      },
-      "action": "release-notes"
-    }
-  },
-  "schedules": {
-    "chat-test": {
-      "action": "chat-test",
-      "cron": "0 3 29 2 *",
-      "timezone": "UTC",
-      "description": "Chat test over message-cp; run by hand with tessl schedule trigger"
-    },
-    "prod-check": {
-      "action": "prod-check",
-      "cron": "17 7 * * *",
-      "timezone": "UTC",
-      "description": "Daily e2e check of the live server; files or comments on one prod-check issue in COL when it fails"
-    },
-    "planner": {
-      "action": "planner",
-      "cron": "43 6 * * *",
-      "timezone": "UTC",
-      "description": "Daily planner: files and delegates up to two COL tickets from DIRECTION.md and open issues; on Mondays posts the weekly summary"
-    },
-    "issue-triage": {
-      "action": "issue-triage",
-      "cron": "0 3 29 2 *",
-      "timezone": "UTC",
-      "description": "Sweep of open GitHub issues: labels and one assessment comment each; never files tickets, opens PRs or changes code. Run by hand with tessl schedule trigger"
-    },
-    "agents-md-tidy": {
-      "action": "agents-md-tidy",
-      "cron": "0 7 * * 1",
-      "timezone": "UTC",
-      "description": "Weekly, Monday: records Tessl findings proposing AGENTS.md rules that should become tests, lints or area files; files no tickets and changes nothing"
+        "issue-triage-by-hand": {
+          "action": "issue-triage",
+          "cron": "0 3 29 2 *",
+          "timezone": "UTC",
+          "description": "Sweep of open GitHub issues: labels and one assessment comment each; never files tickets, opens PRs or changes code. Run by hand with tessl loop trigger <factory loop id> --trigger issue-triage-by-hand"
+        },
+        "agents-md-tidy-weekly": {
+          "action": "agents-md-tidy",
+          "cron": "0 7 * * 1",
+          "timezone": "UTC",
+          "description": "Weekly, Monday: records Tessl findings proposing AGENTS.md rules that should become tests, lints or area files; files no tickets and changes nothing"
+        }
+      }
     }
   }
 }
