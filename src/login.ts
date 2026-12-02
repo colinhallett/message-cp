@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { accountName, issueToken, type ApprovedClient, type TokenInfo } from "./accounts.js";
-import { KeyResetError, PersonError, PurgeError, ToolError, addPerson, endTokenAgents, purgeAgent, removePerson, resetAgentKey, setPersonAdmin, validateName, type Purged } from "./agents.js";
+import { BIDI_CONTROL, KeyResetError, NOT_ONE_LINE, PersonError, PurgeError, ToolError, addPerson, endTokenAgents, purgeAgent, removePerson, resetAgentKey, setPersonAdmin, validateName, type Purged } from "./agents.js";
 import { connectAgent, publicUrl } from "./connect.js";
 import type { AccountId, Db } from "./db.js";
 import { addWebhook, formatOn, type WebhookEvent } from "./webhooks.js";
@@ -491,6 +491,8 @@ export interface AccountToken {
   registers?: true;
   /** For a token the OAuth code exchange issued, the client it was issued to, as `token list` shows it. */
   client?: ApprovedClient;
+  /** The note an admin gave the token when making it (POST /api/tokens), for a token that has one. */
+  note?: string;
   createdAt: string;
   /** As `token list` gives it: when a request last used it, to within a minute, or null until a request is recorded. */
   lastUsedAt: string | null;
@@ -509,7 +511,7 @@ export const listTokensBy = (db: Db, account: AccountId, by: number, limit: numb
     const rows = db
       .prepare(
         `SELECT tokens.id, tokens.read_only, tokens.agent_only, tokens.agent_id, tokens.person_id, tokens.registers,
-           tokens.created_at, tokens.oauth, tokens.client_name, tokens.client_host, tokens.last_used_at, agents.name AS agent,
+           tokens.created_at, tokens.oauth, tokens.client_name, tokens.client_host, tokens.last_used_at, tokens.note, agents.name AS agent,
            people.name AS person
          FROM tokens LEFT JOIN agents ON agents.id = tokens.agent_id AND agents.account_id = tokens.account_id
            AND agents.removed_at IS NULL AND agents.person = 0
@@ -529,6 +531,7 @@ export const listTokensBy = (db: Db, account: AccountId, by: number, limit: numb
       client_name: string | null;
       client_host: string | null;
       last_used_at: number | null;
+      note: string | null;
       agent: string | null;
       person: string | null;
     }[];
@@ -541,6 +544,7 @@ export const listTokensBy = (db: Db, account: AccountId, by: number, limit: numb
       // Only in the shape `accountForToken` accepts as registering.
       ...(r.registers === 1 && r.agent_only === 1 && r.agent_id === null && { registers: true as const }),
       ...(r.oauth === 1 && { client: { name: r.client_name, host: r.client_host } }),
+      ...(r.note !== null && { note: r.note }),
       createdAt: new Date(r.created_at).toISOString(),
       lastUsedAt: r.last_used_at === null ? null : new Date(r.last_used_at).toISOString(),
     }));
@@ -555,6 +559,25 @@ export interface MadeToken {
   token: string;
 }
 
+export const MAX_TOKEN_NOTE_LENGTH = 60;
+
+/**
+ * Checks a note for a token POST /api/tokens makes and answers it trimmed of leading and trailing spaces. Throws
+ * `PersonError` for one that is empty or only spaces, longer than MAX_TOKEN_NOTE_LENGTH characters (code points), not one
+ * line (a control character, or a line or paragraph separator) or holding a bidirectional formatting character, as
+ * `setStatus` refuses them, since the dashboard shows it.
+ */
+function tokenNote(note: string): string {
+  if (NOT_ONE_LINE.test(note)) throw new PersonError("The note must be one line, with no newline or other control character.");
+  if (BIDI_CONTROL.test(note)) throw new PersonError("The note must not contain bidirectional formatting characters.");
+  const trimmed = note.trim();
+  if (trimmed === "") throw new PersonError("The note must not be empty or only spaces.");
+  if ([...trimmed].length > MAX_TOKEN_NOTE_LENGTH) {
+    throw new PersonError(`The note is too long: at most ${MAX_TOKEN_NOTE_LENGTH} characters.`);
+  }
+  return trimmed;
+}
+
 /**
  * For POST /api/tokens: makes a new read-only or agent token for `account`, unbound, as `token add --read-only` and
  * `token add --agent-only` make them, and answers it once. With `agent`, for an agent token only, it instead makes the
@@ -562,13 +585,27 @@ export interface MadeToken {
  * the agent's name as stored but never its key: the token alone acts as that agent. `by` is the row of the admin person
  * asking. Throws, making nothing, `NotAdminError` unless they are still a live admin of the account, and `PersonError`
  * for an invalid name, `all`, or the name of a live agent or person of the account (any case), so an existing agent's
- * key is never reset here.
+ * key is never reset here. With `note`, it stores that note with the token, trimmed, or throws `PersonError`, making
+ * nothing, for a note `tokenNote` refuses.
  */
-export const addTokenBy = (db: Db, account: AccountId, by: number, kind: MadeToken["kind"], agent?: string): MadeToken =>
+export const addTokenBy = (
+  db: Db,
+  account: AccountId,
+  by: number,
+  kind: MadeToken["kind"],
+  agent?: string,
+  note?: string,
+): MadeToken =>
   db.transaction((): MadeToken => {
     requireAdmin(db, account, by);
+    const noted = note === undefined ? undefined : tokenNote(note);
+    // In this transaction, on the token just made in the admin's own account.
+    const keepNote = (id: number) => {
+      if (noted !== undefined) db.prepare("UPDATE tokens SET note = ? WHERE id = ? AND account_id = ?").run(noted, id, account);
+    };
     if (agent === undefined || kind !== "agent") {
       const { id, token } = issueToken(db, account, kind === "read-only", kind === "agent");
+      keepNote(id);
       return { id, kind, token };
     }
     try {
@@ -585,6 +622,7 @@ export const addTokenBy = (db: Db, account: AccountId, by: number, kind: MadeTok
     const acct = db.prepare("SELECT name FROM accounts WHERE id = ?").pluck().get(account) as string;
     // A nested transaction is a savepoint inside this one. The name was checked above, so it makes a new agent.
     const made = connectAgent(db, acct, agent, false);
+    keepNote(made.tokenId);
     return { id: made.tokenId, kind, agent: made.name, token: made.token };
   }).immediate();
 

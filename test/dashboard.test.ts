@@ -8851,8 +8851,10 @@ describe("the page's invites", () => {
       expect(page.writes()).toEqual([]);
     });
 
-    it("shows a token list whose last use or made time is not as GET /api/tokens gives it as unreadable", async () => {
+    it("shows a token list whose last use, made time or note is not as GET /api/tokens gives it as unreadable", async () => {
       for (const [field, value] of [
+        ["note", 7],
+        ["note", null],
         ["lastUsedAt", 5],
         ["lastUsedAt", undefined],
         ["lastUsedAt", { at: "now" }],
@@ -9068,6 +9070,66 @@ describe("the page's invites", () => {
         page.elements["forget"].on.click();
         expect(page.elements["token-agent"].value).toBe("");
         expect(page.elements["token-agent-field"].hidden).toBe(true);
+      });
+
+      it("sends a note that is not blank, trimmed, with either kind, clears it once the token shows, and the row and Revoke name it", async () => {
+        const page = await load(anaToken);
+        await openTokens(page);
+        await page.until(() => tokRows(page).length === 3);
+        // A blank note is not sent.
+        page.elements["token-note-input"].value = "   ";
+        make(page, "read-only");
+        await page.until(() => shown(page) !== "");
+        expect(page.writes()).toEqual([{ url: "/api/tokens", method: "POST", body: { kind: "read-only" } }]);
+
+        page.elements["token-note-input"].value = "  status page ";
+        make(page, "read-only");
+        await page.until(() => page.writes().length === 2 && shown(page) !== "");
+        expect(page.writes()[1]).toEqual({ url: "/api/tokens", method: "POST", body: { kind: "read-only", note: "status page" } });
+        const readOnlyId = idOf(shown(page));
+        expect(page.elements["token-note-input"].value).toBe("");
+
+        page.elements["token-note-input"].value = "Ana's laptop";
+        page.elements["token-agent"].value = "scribe";
+        make(page, "agent");
+        await page.until(() => page.elements["token-for"].textContent.includes("scribe"));
+        expect(page.writes()[2]).toEqual({ url: "/api/tokens", method: "POST", body: { kind: "agent", agent: "scribe", note: "Ana's laptop" } });
+        const agentId = idOf(shown(page));
+        expect(page.elements["token-note-input"].value).toBe("");
+
+        await page.until(() => tokRows(page).some((r) => r[1] === `token ${agentId}`));
+        expect(tokRows(page).find((r) => r[1] === `token ${readOnlyId}`)).toEqual([
+          "read-only",
+          `token ${readOnlyId}`,
+          `made ${made(readOnlyId)}`,
+          "never used",
+          "note: status page",
+          "Revoke",
+        ]);
+        expect(tokRows(page).find((r) => r[1] === `token ${agentId}`)).toEqual([
+          "agent",
+          `token ${agentId}`,
+          `made ${made(agentId)}`,
+          "never used",
+          "scribe · note: Ana's laptop",
+          "Revoke",
+        ]);
+        revokeButton(page, agentId).on.click();
+        expect(page.elements["token-text"].textContent).toBe(
+          `Revoke token ${agentId} (agent, scribe, note: Ana's laptop)? This cannot be undone, and a request already running with it may finish.`,
+        );
+        page.elements["token-no"].on.click();
+
+        // A refused note keeps the field as typed and shows no token.
+        page.elements["token-note-input"].value = "bad\u202enote";
+        make(page, "read-only");
+        await page.until(() => makeNote(page) === "The note must not contain bidirectional formatting characters.");
+        expect(shown(page)).toBe("");
+        expect(page.elements["token-note-input"].value).toBe("bad\u202enote");
+
+        // Forgetting the token empties the field.
+        page.elements["forget"].on.click();
+        expect(page.elements["token-note-input"].value).toBe("");
       });
 
       it("says each other answer plainly, with Make token disabled while it is in flight", async () => {

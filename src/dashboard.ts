@@ -445,6 +445,7 @@ const tokenForm = document.getElementById("token-form");
 const tokenKind = document.getElementById("token-kind");
 const tokenAgentField = document.getElementById("token-agent-field");
 const tokenAgent = document.getElementById("token-agent");
+const tokenNoteInput = document.getElementById("token-note-input");
 const tokenMake = document.getElementById("token-make");
 const tokenMakeNote = document.getElementById("token-make-note");
 const tokenMade = document.getElementById("token-made");
@@ -998,6 +999,7 @@ function ask(message) {
   signinYes.disabled = false;
   tokenKind.value = "read-only";
   tokenAgent.value = "";
+  tokenNoteInput.value = "";
   tokenAgentField.hidden = true;
   tokenMake.disabled = false;
   // And the agents panel's confirmation, note and any new key it showed.
@@ -2647,7 +2649,8 @@ function dropMadeToken() {
 }
 
 // Makes a token with POST /api/tokens: an unbound read-only or agent token, sending only { kind }, or, with a name in
-// the agent name field, a new agent and an agent token bound to it, sending { kind: "agent", agent }. Shows the token
+// the agent name field, a new agent and an agent token bound to it, sending { kind: "agent", agent }; either also sends
+// note, trimmed, when the Note field is not blank. Shows the token
 // from the answer once, in the view's read-only field, with a Copy button; Make token stays disabled while the request is in
 // flight. A 401 asks for another token and a 403 unmarks the person whatever is open now. An answer after the token was
 // forgotten changes nothing; one after the view closed or was unmarked shows no token, and a 200 or no answer then says
@@ -2659,6 +2662,7 @@ async function makeToken() {
   if (!meAdmin || !openTokens || makingToken === tokenGen) return;
   const kind = tokenKind.value === "agent" ? "agent" : "read-only";
   const agent = kind === "agent" ? tokenAgent.value.trim() : "";
+  const note = tokenNoteInput.value.trim();
   makingToken = tokenGen;
   const closings = tokenClosings;
   tokenMake.disabled = true;
@@ -2669,7 +2673,7 @@ async function makeToken() {
   const deadline = setTimeout(() => ac.abort(), TIMEOUT_MS);
   let answer;
   try {
-    answer = await inviteWrite(token, ac, "POST", "/api/tokens", agent ? { kind, agent } : { kind });
+    answer = await inviteWrite(token, ac, "POST", "/api/tokens", { kind, ...(agent && { agent }), ...(note && { note }) });
   } finally {
     clearTimeout(deadline);
   }
@@ -2704,6 +2708,7 @@ async function makeToken() {
         " It shows only here, at most until you leave this view, and is never shown again.";
       // The name is taken now, so it is not sent again.
       if (agent && tokenAgent.value.trim() === agent) tokenAgent.value = "";
+      if (note && tokenNoteInput.value.trim() === note) tokenNoteInput.value = "";
       tokenValue.value = body.token;
       tokenMade.hidden = false;
       tokenValue.focus();
@@ -4936,7 +4941,8 @@ function webhookRow(w) {
 // used ("never used" for a lastUsedAt of null), then who or what it is for: a person token's person, or "person
 // removed"; an agent token's bound agent, "agent removed", "registers its own agents", or "bound to no agent"; and an
 // OAuth token's client (its name, else its host, else "unnamed client"), with control and format characters replaced as
-// approvalRow does. A Revoke button asks first. Never a token or hash, which GET /api/tokens does not give. Throws on an
+// approvalRow does; then the note an admin gave it, which the server refused control and bidirectional formatting
+// characters in when it was set. A Revoke button asks first. Never a token or hash, which GET /api/tokens does not give. Throws on an
 // entry that is none of the shapes GET /api/tokens gives, including a lastUsedAt that is neither a string nor null, so
 // readTokens shows the answer as unreadable.
 function tokenRow(t) {
@@ -4954,7 +4960,7 @@ function tokenRow(t) {
   // An OAuth token, of any kind, also has its client's name and host, each null when the client gave none.
   const client = t && t.client;
   const clientShape = client === undefined || (client !== null && typeof client === "object" && nameOrNull(client.name) && nameOrNull(client.host));
-  if (!(personShape || agentShape || plainShape) || !clientShape || !Number.isInteger(t.id) || typeof t.createdAt !== "string" || !nameOrNull(t.lastUsedAt)) {
+  if (!(personShape || agentShape || plainShape) || !clientShape || !(t.note === undefined || typeof t.note === "string") || !Number.isInteger(t.id) || typeof t.createdAt !== "string" || !nameOrNull(t.lastUsedAt)) {
     throw new TypeError("not a token");
   }
   const facts = [];
@@ -4963,6 +4969,7 @@ function tokenRow(t) {
     facts.push(t.registers ? "registers its own agents" : t.agent === null ? "agent removed" : t.agent === undefined ? "bound to no agent" : t.agent);
   }
   if (client) facts.push("client " + (client.name || client.host || "unnamed client").replace(/[\\p{Cc}\\p{Cf}]/gu, "\\uFFFD"));
+  if (t.note !== undefined) facts.push("note: " + t.note);
   const li = document.createElement("li");
   li.className = "entry token";
   const time = part("time", "time", "made " + when(t.createdAt));
@@ -5301,6 +5308,8 @@ export const DASHBOARD_HTML = `<!doctype html>
 <select id="token-kind"><option value="read-only">Read-only</option><option value="agent">Agent</option></select>
 <span id="token-agent-field" hidden><label for="token-agent">New agent's name</label>
 <input id="token-agent" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="blank for unbound"></span>
+<label for="token-note-input">Note</label>
+<input id="token-note-input" type="text" maxlength="60" autocomplete="off" placeholder="who or what it is for (optional)">
 <button id="token-make" type="submit">Make token</button>
 </form>
 <p id="token-make-note" class="note" role="status"></p>

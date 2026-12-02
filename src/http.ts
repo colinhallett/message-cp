@@ -1195,7 +1195,8 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
   };
 
   /** POST /api/tokens' answer to any body it does not take. */
-  const TOKEN_BODY = 'Give only kind, as "read-only" or "agent", and with "agent" optionally agent, a new agent\'s name as a string';
+  const TOKEN_BODY =
+    'Give only kind, as "read-only" or "agent", optionally note, a short note on the token as a string, and with "agent" optionally agent, a new agent\'s name as a string';
 
   /**
    * /api/tokens. GET: one page of the account's unrevoked tokens, oldest first, as `listTokensBy` gives them, each with
@@ -1205,7 +1206,9 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
    * that answer only. POST `{ kind: "agent", agent }` instead makes the new agent `agent` in the account and an agent token
    * bound to it, as `addTokenBy` does, answering `{ id, kind, agent, token }` with the agent's name as stored and never its
    * key, or 400 (`PersonError`) for an invalid name, `all`, or a live agent's or person's name of the account, making
-   * nothing. Any other body answers 400, or 413 past 64 KB, and makes nothing. DELETE `?id=<id>`: revokes the account's token `id`
+   * nothing. Either body may also carry `note`, a string the token is listed with from then on, trimmed, as
+   * `addTokenBy` stores it, or 400 (`PersonError`, or a note that is not a string) for one it refuses, making nothing.
+   * Any other body answers 400, or 413 past 64 KB, and makes nothing. DELETE `?id=<id>`: revokes the account's token `id`
    * of any kind, as `revokeTokenBy` does, the token this request carries included, answering `{ id, signins, agents }`, with `signins`
    * the number of the token's dashboard sign-ins that this revoke ended (0 for none) and `agents` the names of the agents
    * it ended (empty for none), or 404 for an id
@@ -1216,7 +1219,7 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
   const apiTokens = (req: IncomingMessage, res: ServerResponse, account: AccountId, by: number) => {
     if (req.method === "POST") {
       return asAdmin(req, res, (input) => {
-        const keys = Object.keys(input).filter((key) => key !== "agent");
+        const keys = Object.keys(input).filter((key) => key !== "agent" && key !== "note");
         const named = "agent" in input;
         if (
           keys.length !== 1 ||
@@ -1226,7 +1229,8 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
         ) {
           return TOKEN_BODY;
         }
-        return addTokenBy(db, account, by, input.kind, named ? (input.agent as string) : undefined);
+        if ("note" in input && typeof input.note !== "string") return "The note must be a string.";
+        return addTokenBy(db, account, by, input.kind, named ? (input.agent as string) : undefined, input.note as string | undefined);
       });
     }
     const query = new URL(req.url ?? "", "http://x").searchParams;

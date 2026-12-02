@@ -311,10 +311,10 @@ export interface StatusResult {
 }
 
 // A newline, any other control character, or a line or paragraph separator: the line has to stay one line.
-const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+export const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 // Bidirectional marks, embeddings, overrides and isolates, which could reorder the text shown around the line. Other
 // format characters, such as the zero-width joiner in emoji sequences, are allowed.
-const BIDI_CONTROL = /\p{Bidi_Control}/u;
+export const BIDI_CONTROL = /\p{Bidi_Control}/u;
 
 /**
  * Sets the status line of the caller's own registration, `own`, replacing any earlier one, or clears it when `text` is
