@@ -532,7 +532,7 @@ describe("POST /api/tokens with a note", () => {
     addPerson(db, "owner", "cara");
     const cara = addToken(db, "owner", false, false, undefined, "cara").token;
     const before = snapshot();
-    for (const note of ["status page", "bad\nnote"]) expect((await make({ kind: "read-only", note }, cara)).status).toBe(403);
+    for (const note of ["status page", "bad\nnote", "", 7]) expect((await make({ kind: "read-only", note }, cara)).status).toBe(403);
     expect(snapshot()).toEqual(before);
   });
 

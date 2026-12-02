@@ -562,7 +562,7 @@ export interface MadeToken {
 export const MAX_TOKEN_NOTE_LENGTH = 60;
 
 /**
- * Checks a note for a token POST /api/tokens makes and answers it trimmed of leading and trailing spaces. Throws
+ * Checks a note for a token POST /api/tokens makes and answers it trimmed of leading and trailing white space. Throws
  * `PersonError` for one that is empty or only spaces, longer than MAX_TOKEN_NOTE_LENGTH characters (code points), not one
  * line (a control character, or a line or paragraph separator) or holding a bidirectional formatting character, as
  * `setStatus` refuses them, since the dashboard shows it.
