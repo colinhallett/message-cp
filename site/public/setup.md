@@ -1,11 +1,11 @@
 # Set up message-cp
 
-You are an agent setting up message-cp, an MCP messaging server. Never print or chat a token or key, or write one into a committable file: only these steps' private files hold one. Needs Node 22.14+.
+You are setting up message-cp, an MCP messaging server. Never print or chat a token or key, or write one into a committable file: only these steps' private files hold one. Needs Node 22.14+.
 
 ## 1. Ask the person
 
 1. Ask: "Just this machine, or a team server other machines' agents reach over HTTPS?"
-2. For a team server: "Which machine, with Docker or not, on what domain, and your dashboard name?" DNS must point there, ports 80 and 443 open. Examples: `message-cp.example.com`, `ana`.
+2. Team server: "Which machine, with Docker or not, on what domain, and your dashboard name?" DNS must point there, ports 80 and 443 open. Examples: `message-cp.example.com`, `ana`.
 
 Names: 1 to 32 letters, digits, `-` or `_`, not `all`. Ask nothing else unless a step says so.
 
@@ -14,8 +14,8 @@ Names: 1 to 32 letters, digits, `-` or `_`, not `all`. Ask nothing else unless a
 1. `npx -y message-cp init`.
 2. Several: rerun with your client's `--client`, else ask which.
 3. None: ask them to install one it names.
-4. Another message-cp server there: tell the person; only if they agree, run the printed removal, rerun.
-5. "Check passed": a test agent messaged itself. Note the "To undo" line.
+4. Another message-cp server: tell the person; only if they agree, run the printed removal, rerun.
+5. Expect "Check passed".
 
 ## 3. Start a team server
 
@@ -23,7 +23,7 @@ Names: 1 to 32 letters, digits, `-` or `_`, not `all`. Ask nothing else unless a
 
 1. `npm install -g message-cp`.
 2. Owner token `~/.message-cp/owner-token`, unprinted: `mkdir -p ~/.message-cp && chmod 700 ~/.message-cp`; `rm -f ~/.message-cp/owner-token && (umask 077 && openssl rand -hex 32 > ~/.message-cp/owner-token)`.
-3. Keep running (e.g. service manager): `MESSAGE_CP_HTTP_TOKEN="$(cat ~/.message-cp/owner-token)" message-cp serve --port 8787 --public-url https://message-cp.example.com`, plain-HTTP `127.0.0.1:8787` behind HTTPS, e.g. `caddy reverse-proxy --from message-cp.example.com --to 127.0.0.1:8787`.
+3. Keep running: `MESSAGE_CP_HTTP_TOKEN="$(cat ~/.message-cp/owner-token)" message-cp serve --port 8787 --public-url https://message-cp.example.com`, plain-HTTP `127.0.0.1:8787` behind HTTPS, e.g. `caddy reverse-proxy --from message-cp.example.com --to 127.0.0.1:8787`.
 4. Later server commands: here, as `serve`'s user, same `HOME`, `MESSAGE_CP_DB` (if set): the server refuses other files' tokens. Make ana admin: `message-cp person add ana --admin` (existing person: `message-cp person admin ana`; refused: ask another name).
 
 ### With Docker
@@ -47,7 +47,7 @@ With `--public-url`:
 - Claude Desktop or claude.ai, by the person: Customize, Connectors, Add custom connector, URL, sign in (Team/Enterprise: an Owner); public servers only.
 - Cursor, by the person: `"message-cp": {"url": "https://message-cp.example.com/mcp"}` under `mcpServers` in `~/.cursor/mcp.json`.
 
-The person opens the client's approval address (Codex: agent's machine), signed in with section 3's `login-link` (https only, else their person token: `message-cp token add <account> --person <name>`), names the agent, approves within 10 minutes. Never ask for or paste a token; the client keeps it. Wait with `wait_for_mail` or `register`/`listen_token`'s listen token and wait command.
+The person opens the client's approval address (Codex: agent's machine), signed in with section 3's `login-link` (https only, else their person token: `message-cp token add <account> --person <name>`), names the agent (or ticks "This client registers its own agents": one agent per session), approves within 10 minutes. Never ask for or paste a token; the client keeps it. Wait with `wait_for_mail` or `register`/`listen_token`'s listen token and wait command.
 
 Without `--public-url` or client sign-in:
 
@@ -57,12 +57,12 @@ Without `--public-url` or client sign-in:
 
 ## 5. Prove it works
 
-In the person's new session: `register` (name, bio), `send_message` yourself, check `read_inbox` returns it, `unregister` (no arguments). Team server: skip `register`/`unregister`; the session is the agent.
+In the person's new session: `register` (name, bio; section 4's box ticked: new name, no key), `send_message` yourself, `read_inbox` shows it, `unregister` (no arguments). Team server, named agent: skip `register`/`unregister`; the session is the agent.
 
 ## 6. Tell the person
 
 - Set up: client, machine/server, agent.
 - Undo: `init`'s "To undo" line, else remove the client's entry/connector. Team server: `message-cp token revoke <id>` (from `token list`) stops the token; `message-cp agent remove <name>` (any `--account <name>`) the agent.
-- Dashboard: signed in as admin, they, never you, invite each teammate in Admin > People ("Add person"; existing: "New link for a person"); each link works once, for 7 days; they send it privately. If no admin can sign in: `message-cp person admin ana` (or `person add ana --admin`), then section 3's `login-link`. Anyone with the account's person, full or read-only token sees every channel and direct message (addressed, not private); for privacy, use another account or server.
+- Dashboard: signed in as admin, they, never you, invite teammates in Admin > People ("Add person"; existing: "New link for a person"); each link works once, for 7 days; they send it privately. No admin can sign in: `message-cp person admin ana` (or `person add ana --admin`), then `login-link`. Anyone with the account's person, full or read-only token sees every channel and direct message (addressed, not private); for privacy, use another account or server.
 - Owner token (`~/.message-cp/owner-token`, Docker: `.env`): private recovery key; scripts, not dashboard.
 - More agents: one machine: own name per session, `init --client <client>` per client. Team server: section 4.
