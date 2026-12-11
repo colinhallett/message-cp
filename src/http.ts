@@ -4,7 +4,7 @@ import { PassThrough } from "node:stream";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { LATEST_PROTOCOL_VERSION, isInitializeRequest, isJSONRPCRequest, type RequestId } from "@modelcontextprotocol/sdk/types.js";
-import { accountForToken, accountName, listApprovals, type BoundAgent, type TokenAccess } from "./accounts.js";
+import { accountForToken, accountName, hashToken, listApprovals, type BoundAgent, type TokenAccess } from "./accounts.js";
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, PersonError, ToolError, WrongPersonError, markWaiting, nameOfIdentity, ownAgentOf, registerWithIdentity, registeredBy, type Identity } from "./agents.js";
 import {
   DEFAULT_CHANNEL_LIMIT,
@@ -33,6 +33,8 @@ import {
   loginLink,
   makeInvite,
   redeemLoginCode,
+  endOtherOwnerSignins,
+  signInWithOwnerToken,
   signInWithToken,
   listWebhooksBy,
   removeAgentBy,
@@ -417,6 +419,8 @@ function sameOrigin(req: IncomingMessage, origin: string): boolean {
  */
 export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServer> {
   if (!options.token) throw new Error("an HTTP token is required");
+  // The owner token's hash, which its dashboard sign-ins keep (`signInWithOwnerToken`) and are listed and ended by.
+  const ownerHash = hashToken(options.token);
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs < 0) throw new Error("idleTimeoutMs must be a finite number >= 0");
   const maxSessions = options.maxSessions ?? DEFAULT_MAX_SESSIONS;
@@ -675,9 +679,10 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
   /**
    * POST /api/session, from the dashboard when a token is pasted: for a full, read-only or person token made with
    * `message-cp` (`access.token`), starts a dashboard sign-in session for that token, as `signInWithToken` does, and
-   * answers `{ session }`, its id, never cached; the page keeps it in place of the token. For the owner token or a
-   * bearer that is already a session it starts none and answers `{ session: null }`, and the page keeps what it has.
-   * 429 once the token has MAX_SESSIONS_PER_TOKEN sessions, and 401 for a token revoked since it was checked. Agent and
+   * answers `{ session }`, its id, never cached; the page keeps it in place of the token. For the owner token
+   * (`access.owner`) it starts an owner sign-in, as `signInWithOwnerToken` does, and answers the same. For a bearer that
+   * is already a session it starts none and answers `{ session: null }`, and the page keeps what it has. 429 once the
+   * token, or the owner token, has MAX_SESSIONS_PER_TOKEN sessions, and 401 for a token revoked since it was checked. Agent and
    * listen tokens never reach it. It reads no body, so it takes no slot; nothing in the request names an account.
    * DELETE /api/session, from the dashboard when it forgets a sign-in: for a bearer that is a sign-in session
    * (`access.session`), ends that one session, as `endOwnSignin` does, and answers `{ ended: true }`, so its next request
@@ -695,11 +700,11 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
     }
     if (req.method !== "POST") return reply(res, 405, "Method not allowed", { Allow: "POST, DELETE" });
     const token = access.token;
-    if (token === undefined) return sendOAuthJson(res, 200, { session: null });
+    if (token === undefined && !access.owner) return sendOAuthJson(res, 200, { session: null });
     let session: string | null | undefined;
     try {
       // null for a token revoked meanwhile, kept apart from the undefined `unlessBusy` gives once it has answered 503.
-      session = unlessBusy(res, () => signInWithToken(db, token) ?? null);
+      session = unlessBusy(res, () => (token === undefined ? signInWithOwnerToken(db, ownerHash) : (signInWithToken(db, token) ?? null)));
     } catch (err) {
       if (err instanceof LoginError) return reply(res, 429, err.message);
       throw err;
@@ -1275,13 +1280,13 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
     if (req.method === "GET") {
       const paging = page(query, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT);
       if (paging === undefined) return reply(res, 400, `limit must be 1-${MAX_LIST_LIMIT} and offset 0 or more`);
-      work = () => listSigninsBy(db, account, by, current, paging.limit, paging.offset);
+      work = () => listSigninsBy(db, account, by, current, paging.limit, paging.offset, ownerHash);
     } else if (req.method === "DELETE") {
       const ids = query.getAll("id");
       if (ids.length !== 1) return reply(res, 400, "Give id once");
       const id = /^[0-9]{1,16}$/.test(ids[0]) ? Number(ids[0]) : NaN;
       if (!Number.isSafeInteger(id)) return reply(res, 400, "Give id as a whole number");
-      work = () => endSigninBy(db, account, by, id);
+      work = () => endSigninBy(db, account, by, id, ownerHash);
     } else {
       return reply(res, 405, "Method not allowed", { Allow: "GET, DELETE" });
     }
@@ -1960,6 +1965,18 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
     server.once("error", reject);
     server.listen(options.port ?? DEFAULT_HTTP_PORT, options.host ?? DEFAULT_HTTP_HOST, () => resolve());
   });
+  // A new owner token ends the dashboard sign-ins of the one before, only once this server is listening, so a start
+  // that fails ends none. A start that cannot end them fails too, rather than leave them to come back with that token.
+  try {
+    endOtherOwnerSignins(db, ownerHash);
+  } catch (err) {
+    clearInterval(sweep);
+    clearInterval(deliver);
+    stopping.abort();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    throw err;
+  }
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : (options.port ?? DEFAULT_HTTP_PORT);
 

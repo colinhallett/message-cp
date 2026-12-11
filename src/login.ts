@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { accountName, issueToken, type ApprovedClient, type TokenInfo } from "./accounts.js";
 import { BIDI_CONTROL, KeyResetError, NOT_ONE_LINE, PersonError, PurgeError, ToolError, addPerson, endTokenAgents, purgeAgent, removePerson, resetAgentKey, setPersonAdmin, validateName, type Purged } from "./agents.js";
 import { connectAgent, publicUrl } from "./connect.js";
-import type { AccountId, Db } from "./db.js";
+import { OWNER_ACCOUNT, type AccountId, type Db } from "./db.js";
 import { addWebhook, formatOn, type WebhookEvent } from "./webhooks.js";
 
 // `message-cp login-link`: a dashboard link carrying a one-time code, made on the server, that signs a browser in as the
@@ -63,9 +63,9 @@ export const MAX_LOGIN_CODES = 1000;
  */
 export const MAX_INVITES_PER_ACCOUNT = 100;
 /**
- * Sign-in sessions one token may have at once (POST /api/session, each paste of the token into the dashboard making
- * one); past this its next is refused until an admin person ends some in "Sign-ins" (a new token can be made in its
- * place otherwise). Sessions do not expire. Counted per token, so pasting one token in a loop cannot grow
+ * Sign-in sessions one token, or the owner token, may have at once (POST /api/session, each paste of the token into the
+ * dashboard making one); past this its next is refused until an admin person ends some in "Sign-ins" (a new token can be
+ * made in its place otherwise, or `serve` started with a new owner token). Sessions do not expire. Counted per token, so pasting one token in a loop cannot grow
  * `dashboard_sessions` past this, nor refuse another token's sign-in.
  */
 export const MAX_SESSIONS_PER_TOKEN = 100;
@@ -664,8 +664,9 @@ export const COUNT_SIGNINS = `SELECT COUNT(*) FROM tokens JOIN dashboard_session
 export interface AccountSignin {
   /** The `dashboard_sessions` row id, which is not a credential. */
   id: number;
-  tokenId: number;
-  kind: "full" | "read-only" | "person";
+  /** The token it signed in with; none for the owner token's (`kind` "owner"), which has no `tokens` row. */
+  tokenId?: number;
+  kind: "full" | "read-only" | "person" | "owner";
   /** For a person token, its person's name. */
   person?: string;
   createdAt: string;
@@ -679,48 +680,78 @@ export interface AccountSignin {
 const LIVE_SIGNIN_TOKEN = `tokens.account_id = ? AND tokens.revoked_at IS NULL AND (tokens.person_id IS NULL OR people.id IS NOT NULL)`;
 const SIGNIN_PEOPLE = `LEFT JOIN agents people ON people.id = tokens.person_id AND people.account_id = tokens.account_id
   AND people.removed_at IS NULL AND people.person = 1`;
+// Or it is an owner-token sign-in (no token) started with the owner token in use now, bound by `ownerSigninsOf`.
+const LIVE_OWNER_SIGNIN = `(dashboard_sessions.token_id IS NULL AND dashboard_sessions.owner_hash = ?)`;
+
+/**
+ * What LIVE_OWNER_SIGNIN is bound to for `account`: the hash of the owner token in use now for the owner account, else
+ * null, which matches no row, so no other account's admin ever lists or ends an owner-token sign-in.
+ */
+const ownerSigninsOf = (account: AccountId, ownerHash: string): string | null => (account === OWNER_ACCOUNT ? ownerHash : null);
+
+/**
+ * The page of live sign-ins `listSigninsBy` reads: binds the account, the owner hash or null, the limit and the offset.
+ * The token sign-ins are found through the account's live tokens and the owner-token ones through
+ * `dashboard_sessions_by_owner`, so the sort covers only the account's live sign-ins, which are account-sized.
+ */
+export const LIST_SIGNINS = `SELECT dashboard_sessions.id, dashboard_sessions.token_id, dashboard_sessions.created_at, tokens.read_only, tokens.person_id, people.name AS person
+  FROM dashboard_sessions JOIN tokens ON tokens.id = dashboard_sessions.token_id ${SIGNIN_PEOPLE}
+  WHERE ${LIVE_SIGNIN_TOKEN}
+  UNION ALL
+  SELECT id, NULL, created_at, NULL, NULL, NULL FROM dashboard_sessions WHERE ${LIVE_OWNER_SIGNIN}
+  ORDER BY 1 LIMIT ? OFFSET ?`;
 
 /**
  * For GET /api/signins: one page of the account's live dashboard sign-ins, oldest first, with `current` on the one whose
- * row id is `current`, the request's own. `by` is the row of the admin person asking. Throws `NotAdminError` unless they
- * are still a live admin of the account.
+ * row id is `current`, the request's own. For the owner account they include the owner token's, those started with the
+ * owner token whose hash is `ownerHash`, the one `serve` runs with now. `by` is the row of the admin person asking.
+ * Throws `NotAdminError` unless they are still a live admin of the account.
  */
-export const listSigninsBy = (db: Db, account: AccountId, by: number, current: number | undefined, limit: number, offset: number): AccountSignin[] =>
+export const listSigninsBy = (
+  db: Db,
+  account: AccountId,
+  by: number,
+  current: number | undefined,
+  limit: number,
+  offset: number,
+  ownerHash: string,
+): AccountSignin[] =>
   db.transaction(() => {
     requireAdmin(db, account, by);
-    const rows = db
-      .prepare(
-        `SELECT dashboard_sessions.id, dashboard_sessions.token_id, dashboard_sessions.created_at, tokens.read_only, tokens.person_id, people.name AS person
-         FROM dashboard_sessions JOIN tokens ON tokens.id = dashboard_sessions.token_id ${SIGNIN_PEOPLE}
-         WHERE ${LIVE_SIGNIN_TOKEN} ORDER BY dashboard_sessions.id LIMIT ? OFFSET ?`,
-      )
-      .all(account, limit, offset) as { id: number; token_id: number; created_at: number; read_only: number; person_id: number | null; person: string | null }[];
+    const rows = db.prepare(LIST_SIGNINS).all(account, ownerSigninsOf(account, ownerHash), limit, offset) as {
+      id: number;
+      token_id: number | null;
+      created_at: number;
+      read_only: number | null;
+      person_id: number | null;
+      person: string | null;
+    }[];
     return rows.map((r): AccountSignin => ({
       id: r.id,
-      tokenId: r.token_id,
-      kind: r.person_id !== null ? "person" : r.read_only === 1 ? "read-only" : "full",
+      ...(r.token_id !== null && { tokenId: r.token_id }),
+      kind: r.token_id === null ? "owner" : r.person_id !== null ? "person" : r.read_only === 1 ? "read-only" : "full",
       ...(r.person !== null && { person: r.person }),
       createdAt: new Date(r.created_at).toISOString(),
       ...(r.id === current && { current: true as const }),
     }));
   }).immediate();
 
+/** Deletes the live sign-in of the bound id: binds the id, the account and the owner hash or null, as LIST_SIGNINS does. */
+export const END_SIGNIN = `DELETE FROM dashboard_sessions WHERE id = ? AND (EXISTS (SELECT 1 FROM tokens ${SIGNIN_PEOPLE}
+  WHERE tokens.id = dashboard_sessions.token_id AND ${LIVE_SIGNIN_TOKEN}) OR ${LIVE_OWNER_SIGNIN})`;
+
 /**
  * For DELETE /api/signins: ends the account's live dashboard sign-in `id` by deleting its row, the request's own
  * included, so its next request gets 401 while its token and the token's other sign-ins keep working, and answers its
- * id, or undefined, changing nothing, for an id that is no live sign-in of the account, another account's included.
+ * id, or undefined, changing nothing, for an id that is no live sign-in of the account, another account's included. For
+ * the owner account that includes the owner token's sign-ins, as `listSigninsBy` lists them with `ownerHash`.
  * Nothing references `dashboard_sessions`, so the delete cascades nowhere. `by` is the row of the admin person asking.
  * Throws `NotAdminError` unless they are still a live admin of the account.
  */
-export const endSigninBy = (db: Db, account: AccountId, by: number, id: number): { id: number } | undefined =>
+export const endSigninBy = (db: Db, account: AccountId, by: number, id: number, ownerHash: string): { id: number } | undefined =>
   db.transaction(() => {
     requireAdmin(db, account, by);
-    const changed = db
-      .prepare(
-        `DELETE FROM dashboard_sessions WHERE id = ? AND EXISTS (SELECT 1 FROM tokens ${SIGNIN_PEOPLE}
-           WHERE tokens.id = dashboard_sessions.token_id AND ${LIVE_SIGNIN_TOKEN})`,
-      )
-      .run(id, account).changes;
+    const changed = db.prepare(END_SIGNIN).run(id, account, ownerSigninsOf(account, ownerHash)).changes;
     return changed === 0 ? undefined : { id };
   }).immediate();
 
@@ -816,17 +847,20 @@ export const redeemLoginCode = (db: Db, code: string, now = Date.now()): string 
   }).immediate();
 
 /**
- * Inside the caller's transaction: starts a dashboard sign-in session for the token with row id `token`, storing only
- * the SHA-256 hash of its id, and answers the id, which is returned to nobody else.
+ * Inside the caller's transaction: starts a dashboard sign-in session for the token with row id `token`, or with `token`
+ * null for the owner token whose hash is `ownerHash`, storing only the SHA-256 hash of its id, and answers the id, which
+ * is returned to nobody else.
  */
-function startSession(db: Db, token: number, now: number): string {
+function startSession(db: Db, token: number | null, now: number, ownerHash: string | null = null): string {
   const session = randomBytes(32).toString("hex");
-  db.prepare("INSERT INTO dashboard_sessions (hash, token_id, created_at) VALUES (?, ?, ?)").run(sha256(session), token, now);
+  db.prepare("INSERT INTO dashboard_sessions (hash, token_id, owner_hash, created_at) VALUES (?, ?, ?, ?)").run(sha256(session), token, ownerHash, now);
   return session;
 }
 
 /** Counts every sign-in session of the token with the bound id, searched through `dashboard_sessions_by_token`. */
 export const COUNT_TOKEN_SESSIONS = "SELECT COUNT(*) FROM dashboard_sessions WHERE token_id = ?";
+
+const SESSIONS_FULL = `This token already has ${MAX_SESSIONS_PER_TOKEN} dashboard sign-ins; an admin person can end some in Sign-ins.`;
 
 /**
  * For POST /api/session: starts a dashboard sign-in session for the request's own full, read-only or person token, row
@@ -838,8 +872,37 @@ export const COUNT_TOKEN_SESSIONS = "SELECT COUNT(*) FROM dashboard_sessions WHE
 export const signInWithToken = (db: Db, token: number, now = Date.now()): string | undefined =>
   db.transaction((): string | undefined => {
     if (!db.prepare("SELECT 1 FROM tokens WHERE id = ? AND revoked_at IS NULL").get(token)) return undefined;
-    if ((db.prepare(COUNT_TOKEN_SESSIONS).pluck().get(token) as number) >= MAX_SESSIONS_PER_TOKEN) {
-      throw new LoginError(`This token already has ${MAX_SESSIONS_PER_TOKEN} dashboard sign-ins; an admin person can end some in Sign-ins.`);
-    }
+    if ((db.prepare(COUNT_TOKEN_SESSIONS).pluck().get(token) as number) >= MAX_SESSIONS_PER_TOKEN) throw new LoginError(SESSIONS_FULL);
     return startSession(db, token, now);
   }).immediate();
+
+/** Counts every sign-in session started with the owner token of the bound hash, searched through `dashboard_sessions_by_owner`. */
+export const COUNT_OWNER_SESSIONS = "SELECT COUNT(*) FROM dashboard_sessions WHERE token_id IS NULL AND owner_hash = ?";
+
+/**
+ * For POST /api/session with the owner token itself (`TokenAccess.owner`): starts a dashboard sign-in session of the
+ * owner account with no token, keeping `ownerHash`, the owner token's hash, and never the token, and answers its id, as
+ * `signInWithToken` does for a token. Throws `LoginError` once that owner token has MAX_SESSIONS_PER_TOKEN sessions. A
+ * session ends when it ends itself (DELETE /api/session), when an admin person of the owner account ends it, or once
+ * `serve` runs with another owner token, when `accountForToken` refuses it and GET /api/signins no longer lists it.
+ */
+export const signInWithOwnerToken = (db: Db, ownerHash: string, now = Date.now()): string =>
+  db.transaction((): string => {
+    if ((db.prepare(COUNT_OWNER_SESSIONS).pluck().get(ownerHash) as number) >= MAX_SESSIONS_PER_TOKEN) {
+      throw new LoginError(`The owner token already has ${MAX_SESSIONS_PER_TOKEN} dashboard sign-ins; an admin person of the owner account can end some in Sign-ins.`);
+    }
+    return startSession(db, null, now, ownerHash);
+  }).immediate();
+
+/** Deletes the owner-token sign-ins of another owner token than the bound hash's, found through `dashboard_sessions_by_owner`. */
+export const END_OTHER_OWNER_SIGNINS = "DELETE FROM dashboard_sessions WHERE token_id IS NULL AND owner_hash IS NOT ?";
+
+/**
+ * When `serve` starts: deletes the owner-token sign-ins started with an owner token other than the one whose hash is
+ * `ownerHash`, so a new owner token ends them for good rather than until an earlier one is used again. A lock held past
+ * the busy timeout throws, and `startHttp` then fails to start rather than leave them to come back with that earlier
+ * token. Nothing references `dashboard_sessions`, so the delete cascades nowhere.
+ */
+export function endOtherOwnerSignins(db: Db, ownerHash: string): void {
+  db.prepare(END_OTHER_OWNER_SIGNINS).run(ownerHash);
+}

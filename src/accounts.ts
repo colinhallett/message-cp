@@ -51,10 +51,13 @@ export interface TokenAccess {
    */
   registers?: number;
   /**
-   * For a dashboard sign-in session (`dashboard_sessions`, from a login link, an invite or a pasted token) in place of its token, the
-   * session's row id. It reaches what its token reaches, except /mcp and /wait. Set only when the bearer was a session id.
+   * For a dashboard sign-in session (`dashboard_sessions`, from a login link, an invite or a pasted token, the owner token
+   * included) in place of its token, the session's row id. It reaches what its token reaches, except /mcp and /wait. Set
+   * only when the bearer was a session id.
    */
   session?: number;
+  /** True for the owner token (MESSAGE_CP_HTTP_TOKEN) carried itself: POST /api/session starts an owner sign-in for it. */
+  owner?: true;
   /**
    * For a full, read-only or person token made with `message-cp` (a `tokens` row) carried itself, not through a
    * sign-in session, the token's row id: POST /api/session starts a sign-in session for it. Never for the owner token,
@@ -128,7 +131,7 @@ export interface Approval {
 
 const NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
-const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 /**
  * Stores and returns a new token for the account of row id `account`, of the kind the flags say; with `registers`, an
@@ -348,23 +351,27 @@ function recordUse(db: Db, token: number, lastUsedAt: number | null): void {
 
 /**
  * The account a bearer token belongs to: the owner's for `ownerToken` (MESSAGE_CP_HTTP_TOKEN, never read-only or
- * agent-only), else the account of a token created with `message-cp`, as long as it has not been revoked. A token bound
+ * agent-only, with `owner` set), else the account of a token created with `message-cp`, as long as it has not been revoked. A token bound
  * to an agent comes with that agent, and only while it is a live agent of the token's own account; a person token
  * comes with its person, only while that row is a live person of the token's own account, and with whether that row is
  * marked admin now. A token that registers its own agents comes with its row id. Undefined for anything else, a bound
  * token whose agent or person has been removed included. A created token it accepts is recorded as used now (see
  * `recordUse`), even if a later check refuses the request; nothing is recorded for `ownerToken` or a refused token.
  *
- * `token` may also be a dashboard sign-in session id (`dashboard_sessions`, made by `redeemLoginCode` or `signInWithToken`). When no token's
+ * `token` may also be a dashboard sign-in session id (`dashboard_sessions`, made by `redeemLoginCode`, `signInWithToken` or
+ * `signInWithOwnerToken`). When no token's
  * hash matches, the session is found by its hash and its token by `tokens.id`, then every check above applies to that
  * token's row, so a session of a revoked token, or of a person token whose person was removed, gives undefined as the
- * token itself would. Its answer is its token's, with `session` set to the session's row id.
+ * token itself would. Its answer is its token's, with `session` set to the session's row id. A session with no token
+ * (`signInWithOwnerToken`) answers the owner's access with `session` set, only while its `owner_hash` is the hash of
+ * `ownerToken`; one started with an earlier owner token gives undefined.
  */
 export function accountForToken(db: Db, token: string, ownerToken: string): TokenAccess | undefined {
   const hash = hashToken(token);
   // Constant-time against the owner's token, as before accounts; created tokens are found by their hash.
-  if (timingSafeEqual(Buffer.from(hash), Buffer.from(hashToken(ownerToken)))) {
-    return { account: OWNER_ACCOUNT, readOnly: false, agentOnly: false };
+  const ownerHash = hashToken(ownerToken);
+  if (timingSafeEqual(Buffer.from(hash), Buffer.from(ownerHash))) {
+    return { account: OWNER_ACCOUNT, readOnly: false, agentOnly: false, owner: true };
   }
   // The agent and the person are looked for in the token's account only, so a token never acts as another account's.
   // The person is found by row, so a later person given a removed person's name is not theirs. A session is checked
@@ -403,7 +410,14 @@ export function accountForToken(db: Db, token: string, ownerToken: string): Toke
   let row = select("hash", hash);
   let session: number | undefined;
   if (!row) {
-    const found = db.prepare("SELECT id, token_id FROM dashboard_sessions WHERE hash = ?").get(hash) as { id: number; token_id: number } | undefined;
+    const found = db.prepare("SELECT id, token_id, owner_hash FROM dashboard_sessions WHERE hash = ?").get(hash) as
+      | { id: number; token_id: number | null; owner_hash: string | null }
+      | undefined;
+    if (found?.token_id === null) {
+      // An owner-token sign-in, only while it was started with the owner token in use now; constant-time, as above.
+      if (found.owner_hash?.length !== ownerHash.length || !timingSafeEqual(Buffer.from(found.owner_hash), Buffer.from(ownerHash))) return undefined;
+      return { account: OWNER_ACCOUNT, readOnly: false, agentOnly: false, session: found.id };
+    }
     if (found) {
       row = select("id", found.token_id);
       session = found.id;

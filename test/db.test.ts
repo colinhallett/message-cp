@@ -94,7 +94,7 @@ describe("openDb", () => {
     ]);
     expect(accountForToken(db, "full-token", "owner-token")).toEqual({ account: 2, readOnly: false, agentOnly: false, token: 1 });
     expect(accountForToken(db, "viewer-token", "owner-token")).toEqual({ account: 2, readOnly: true, agentOnly: false, token: 2 });
-    expect(accountForToken(db, "owner-token", "owner-token")).toEqual({ account: 1, readOnly: false, agentOnly: false });
+    expect(accountForToken(db, "owner-token", "owner-token")).toEqual({ account: 1, readOnly: false, agentOnly: false, owner: true });
     db.close();
   });
 
@@ -119,7 +119,7 @@ describe("openDb", () => {
     expect(accountForToken(db, "full-token", "owner-token")).toEqual({ account: 2, readOnly: false, agentOnly: false, token: 1 });
     expect(accountForToken(db, "viewer-token", "owner-token")).toEqual({ account: 2, readOnly: true, agentOnly: false, token: 2 });
     expect(accountForToken(db, "agent-token", "owner-token")).toEqual({ account: 2, readOnly: false, agentOnly: true });
-    expect(accountForToken(db, "owner-token", "owner-token")).toEqual({ account: 1, readOnly: false, agentOnly: false });
+    expect(accountForToken(db, "owner-token", "owner-token")).toEqual({ account: 1, readOnly: false, agentOnly: false, owner: true });
     db.close();
   });
 

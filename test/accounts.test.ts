@@ -233,7 +233,7 @@ describe("account and token management", () => {
   });
 
   it("resolves MESSAGE_CP_HTTP_TOKEN to the owner's account and an account's token to that account", () => {
-    expect(accountForToken(db, OWNER_TOKEN, OWNER_TOKEN)).toEqual({ account: OWNER_ACCOUNT, readOnly: false, agentOnly: false });
+    expect(accountForToken(db, OWNER_TOKEN, OWNER_TOKEN)).toEqual({ account: OWNER_ACCOUNT, readOnly: false, agentOnly: false, owner: true });
     expect(accountForToken(db, friendToken, OWNER_TOKEN)).toEqual({ account: listAccounts(db)[1].id, readOnly: false, agentOnly: false, token: listAccounts(db)[1].tokenIds[0] });
     const viewer = addToken(db, "friend", true);
     expect(viewer).toMatchObject({ readOnly: true, agentOnly: false });
