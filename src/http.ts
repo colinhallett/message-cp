@@ -1953,8 +1953,6 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
     live.ready.catch(() => {});
   };
 
-  // A new owner token ends the dashboard sign-ins of the one before, once the options above are known to be good.
-  endOtherOwnerSignins(db, ownerHash);
   const server = createHttpServer((req, res) => {
     handle(req, res).catch((err) => {
       console.error(`message-cp serve: ${err instanceof Error ? err.message : String(err)}`);
@@ -1967,6 +1965,18 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
     server.once("error", reject);
     server.listen(options.port ?? DEFAULT_HTTP_PORT, options.host ?? DEFAULT_HTTP_HOST, () => resolve());
   });
+  // A new owner token ends the dashboard sign-ins of the one before, only once this server is listening, so a start
+  // that fails ends none. A start that cannot end them fails too, rather than leave them to come back with that token.
+  try {
+    endOtherOwnerSignins(db, ownerHash);
+  } catch (err) {
+    clearInterval(sweep);
+    clearInterval(deliver);
+    stopping.abort();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    throw err;
+  }
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : (options.port ?? DEFAULT_HTTP_PORT);
 

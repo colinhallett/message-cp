@@ -396,6 +396,28 @@ describe("the owner token's sign-in", () => {
     expect((await call("/api/agents", fresh)).status).toBe(401);
   });
 
+  it("ends none when a start with another owner token fails to listen", async () => {
+    const session = await signIn(OWNER_TOKEN);
+    await expect(startHttp(db, { token: "new-owner-token", port: http.port, host: "127.0.0.1", waitHoldMs: 0 })).rejects.toThrow();
+    expect(ownerRow(session)).toBeDefined();
+    expect((await call("/api/agents", session)).status).toBe(200);
+  });
+
+  it("fails to start, ending none, when the database stays busy past the timeout, rather than leave them to come back", async () => {
+    const session = await signIn(OWNER_TOKEN);
+    await http.close();
+    const prepare = db.prepare.bind(db);
+    vi.spyOn(db, "prepare").mockImplementation(((sql: string) => {
+      if (sql === END_OTHER_OWNER_SIGNINS) throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+      return prepare(sql);
+    }) as typeof db.prepare);
+    await expect(startHttp(db, { token: "new-owner-token", port: 0, waitHoldMs: 0 })).rejects.toThrow("database is locked");
+    vi.restoreAllMocks();
+    expect(ownerRow(session)).toBeDefined();
+    http = await startHttp(db, { token: "new-owner-token", port: 0, waitHoldMs: 0 });
+    expect(ownerRow(session)).toBeUndefined();
+  });
+
   it("refuses a session kept with another owner token's hash, as when another serve runs with it on the same file", async () => {
     const session = signInWithOwnerToken(db, sha256("another-owner-token"));
     expect((await call("/api/agents", session)).status).toBe(401);

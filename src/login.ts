@@ -899,15 +899,10 @@ export const END_OTHER_OWNER_SIGNINS = "DELETE FROM dashboard_sessions WHERE tok
 
 /**
  * When `serve` starts: deletes the owner-token sign-ins started with an owner token other than the one whose hash is
- * `ownerHash`, so a new owner token ends them for good rather than until an earlier one is used again. Best effort, as
- * `accountForToken` refuses them and GET /api/signins does not list them either way: a lock held past the busy timeout
- * skips it quietly. Nothing references `dashboard_sessions`, so the delete cascades nowhere.
+ * `ownerHash`, so a new owner token ends them for good rather than until an earlier one is used again. A lock held past
+ * the busy timeout throws, and `startHttp` then fails to start rather than leave them to come back with that earlier
+ * token. Nothing references `dashboard_sessions`, so the delete cascades nowhere.
  */
 export function endOtherOwnerSignins(db: Db, ownerHash: string): void {
-  try {
-    db.prepare(END_OTHER_OWNER_SIGNINS).run(ownerHash);
-  } catch (err) {
-    const code = (err as { code?: unknown } | null)?.code;
-    if (typeof code !== "string" || !code.startsWith("SQLITE_BUSY")) throw err;
-  }
+  db.prepare(END_OTHER_OWNER_SIGNINS).run(ownerHash);
 }
