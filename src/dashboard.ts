@@ -4994,13 +4994,15 @@ function tokenRow(t) {
 }
 
 // A dashboard sign-in of the account: its token's kind, its token's id, which message-cp token revoke takes, and when
-// it was signed in, then the person for a person token and "this browser" on this page's own (current). An End button
-// asks first. Never a session id, hash or token, which GET /api/signins does not give. Throws on an entry that is not
-// the shape GET /api/signins gives, so readSignins shows the answer as unreadable.
+// it was signed in, then the person for a person token and "this browser" on this page's own (current). An owner
+// token's sign-in (kind "owner") has no token id, so it shows none. An End button asks first. Never a session id, hash
+// or token, which GET /api/signins does not give. Throws on an entry that is not the shape GET /api/signins gives, so
+// readSignins shows the answer as unreadable.
 function signinRow(s) {
   const kind = s && s.kind;
-  const personShape = kind === "person" ? s.person === undefined || typeof s.person === "string" : (kind === "full" || kind === "read-only") && s.person === undefined;
-  if (!personShape || !Number.isInteger(s.id) || !Number.isInteger(s.tokenId) || typeof s.createdAt !== "string" || !(s.current === undefined || s.current === true)) {
+  const personShape = kind === "person" ? s.person === undefined || typeof s.person === "string" : (kind === "full" || kind === "read-only" || kind === "owner") && s.person === undefined;
+  const tokenShape = kind === "owner" ? s.tokenId === undefined : Number.isInteger(s.tokenId);
+  if (!personShape || !tokenShape || !Number.isInteger(s.id) || typeof s.createdAt !== "string" || !(s.current === undefined || s.current === true)) {
     throw new TypeError("not a sign-in");
   }
   const facts = [];
@@ -5020,7 +5022,9 @@ function signinRow(s) {
     key: JSON.stringify(s),
   };
   button.addEventListener("click", () => openEndSignin(target));
-  li.append(part("span", "from", kind), part("span", "tag", "token " + s.tokenId), time);
+  li.append(part("span", "from", kind));
+  if (kind !== "owner") li.append(part("span", "tag", "token " + s.tokenId));
+  li.append(time);
   if (facts.length > 0) li.append(part("div", "body", facts.join(" · ")));
   li.append(button);
   return li;

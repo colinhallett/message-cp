@@ -110,7 +110,7 @@ describe("accountForToken", () => {
     expect(accountForToken(db, full.token, TOKEN)).toEqual({ account: OWNER_ACCOUNT, readOnly: false, agentOnly: false, token: full.id });
     const viewer = addToken(db, "owner", true);
     expect(accountForToken(db, viewer.token, TOKEN)).toEqual({ account: OWNER_ACCOUNT, readOnly: true, agentOnly: false, token: viewer.id });
-    expect(accountForToken(db, TOKEN, TOKEN)).toEqual({ account: OWNER_ACCOUNT, readOnly: false, agentOnly: false });
+    expect(accountForToken(db, TOKEN, TOKEN)).toEqual({ account: OWNER_ACCOUNT, readOnly: false, agentOnly: false, owner: true });
   });
 
   it("never binds a token to another account's agent", () => {

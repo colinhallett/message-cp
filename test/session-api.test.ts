@@ -8,13 +8,16 @@ import { addPerson, removePerson } from "../src/agents.js";
 import { openDb, type Db } from "../src/db.js";
 import { startHttp, type HttpServer } from "../src/http.js";
 import {
+  COUNT_OWNER_SESSIONS,
   COUNT_TOKEN_SESSIONS,
+  END_OTHER_OWNER_SIGNINS,
   END_OWN_SIGNIN,
   endOwnSignin,
   LoginError,
   MAX_SESSIONS_PER_TOKEN,
   makeLoginCode,
   redeemLoginCode,
+  signInWithOwnerToken,
   signInWithToken,
 } from "../src/login.js";
 
@@ -60,7 +63,7 @@ async function signIn(token: string): Promise<string> {
 
 interface SigninJson {
   id: number;
-  tokenId: number;
+  tokenId?: number;
   kind: string;
   person?: string;
 }
@@ -85,11 +88,12 @@ describe("POST /api/session", () => {
     expect(db.prepare("SELECT COUNT(*) FROM tokens").pluck().get()).toBe(tokens + 3);
   });
 
-  it("answers { session: null }, starting none, for the owner token and for a value already a session", async () => {
+  it("answers { session: null }, starting none, for a value already a session, the owner token's included", async () => {
     const link = redeemLoginCode(db, makeLoginCode(db, "owner", "maria").code);
     const pasted = await signIn(addToken(db, "owner").token);
+    const owner = await signIn(OWNER_TOKEN);
     const before = sessions();
-    for (const token of [OWNER_TOKEN, link, pasted]) {
+    for (const token of [link, pasted, owner]) {
       const res = await exchange(token);
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ session: null });
@@ -317,5 +321,109 @@ describe("DELETE /api/session", () => {
       .all(id)
       .map((r) => (r as { detail: string }).detail);
     expect(plan).toEqual(["SEARCH dashboard_sessions USING INTEGER PRIMARY KEY (rowid=?)"]);
+  });
+});
+
+describe("the owner token's sign-in", () => {
+  const ownerRow = (session: string) =>
+    db.prepare("SELECT id, token_id, owner_hash FROM dashboard_sessions WHERE hash = ?").get(sha256(session)) as
+      | { id: number; token_id: number | null; owner_hash: string | null }
+      | undefined;
+  const admin = () => addToken(db, "owner", false, false, undefined, "maria").token;
+
+  it("starts a session of the owner account with no token row, keeping only hashes of its id and of the owner token", async () => {
+    const tokens = db.prepare("SELECT * FROM tokens ORDER BY id").all();
+    const session = await signIn(OWNER_TOKEN);
+    const again = await signIn(OWNER_TOKEN);
+    expect(again).not.toBe(session);
+    expect(ownerRow(session)).toEqual({ id: expect.any(Number), token_id: null, owner_hash: sha256(OWNER_TOKEN) });
+    const stored = JSON.stringify(sessions());
+    for (const secret of [session, again, OWNER_TOKEN]) expect(stored).not.toContain(secret);
+    // No token is issued, so `token list` and `token revoke` never see it.
+    expect(db.prepare("SELECT * FROM tokens ORDER BY id").all()).toEqual(tokens);
+  });
+
+  it("acts as the owner token on /api, deleting a conversation included, but never sends, posts, nor reaches /mcp or /wait", async () => {
+    const session = await signIn(OWNER_TOKEN);
+    expect(await (await call("/api/token", session)).json()).toEqual({ readOnly: false, agentOnly: false });
+    for (const path of ["/api/agents", "/api/channels", "/api/approvals"]) expect((await call(path, session)).status, path).toBe(200);
+    expect((await call("/api/conversation?a=x&b=y", session, "DELETE")).status).toBe(200);
+    expect((await call("/api/send", session, "POST", "{}")).status).toBe(403);
+    expect((await call("/api/post", session, "POST", "{}")).status).toBe(403);
+    expect((await call("/mcp", session, "POST", "{}")).status).toBe(403);
+    expect((await call("/wait?agent=x", session)).status).toBe(403);
+    // The owner token itself still reaches /mcp, as scripts and npm run e2e use it.
+    expect((await call("/mcp", OWNER_TOKEN, "POST", "{}")).status).not.toBe(403);
+  });
+
+  it("ends itself with DELETE /api/session, leaving the owner token and its other sign-ins working", async () => {
+    const session = await signIn(OWNER_TOKEN);
+    const other = await signIn(OWNER_TOKEN);
+    const res = await call("/api/session", session, "DELETE");
+    expect(await res.json()).toEqual({ ended: true });
+    expect(ownerRow(session)).toBeUndefined();
+    expect((await call("/api/agents", session)).status).toBe(401);
+    expect((await call("/api/agents", other)).status).toBe(200);
+    expect((await call("/api/agents", OWNER_TOKEN)).status).toBe(200);
+  });
+
+  it("is listed as the owner's, with no token id, and ended by an admin of the owner account only", async () => {
+    const session = await signIn(OWNER_TOKEN);
+    const id = ownerRow(session)!.id;
+    const fay = addToken(db, "friend", false, false, undefined, "fay").token;
+    expect(await (await call("/api/signins", fay)).json()).toEqual([]);
+    expect((await call(`/api/signins?id=${id}`, fay, "DELETE")).status).toBe(404);
+    expect((await call("/api/agents", session)).status).toBe(200);
+    const listed = (await (await call("/api/signins", admin())).json()) as SigninJson[];
+    expect(listed).toEqual([{ id, kind: "owner", createdAt: expect.any(String) }]);
+    expect(((await (await call("/api/signins", session)).status))).toBe(403);
+    expect((await call(`/api/signins?id=${id}`, admin(), "DELETE")).status).toBe(200);
+    expect((await call("/api/agents", session)).status).toBe(401);
+    expect((await call("/api/agents", OWNER_TOKEN)).status).toBe(200);
+  });
+
+  it("ends once serve starts with another owner token, refused and no longer listed even when the first one comes back", async () => {
+    const session = await signIn(OWNER_TOKEN);
+    await http.close();
+    http = await startHttp(db, { token: "new-owner-token", port: 0, waitHoldMs: 0 });
+    expect((await call("/api/agents", session)).status).toBe(401);
+    expect(await (await call("/api/signins", admin())).json()).toEqual([]);
+    expect(sessions()).toEqual([]);
+    const fresh = await signIn("new-owner-token");
+    await http.close();
+    http = await startHttp(db, { token: OWNER_TOKEN, port: 0, waitHoldMs: 0 });
+    expect((await call("/api/agents", session)).status).toBe(401);
+    expect((await call("/api/agents", fresh)).status).toBe(401);
+  });
+
+  it("refuses a session kept with another owner token's hash, as when another serve runs with it on the same file", async () => {
+    const session = signInWithOwnerToken(db, sha256("another-owner-token"));
+    expect((await call("/api/agents", session)).status).toBe(401);
+    expect(await (await call("/api/signins", admin())).json()).toEqual([]);
+  });
+
+  it(`refuses the owner token's next session with 429 once it has ${MAX_SESSIONS_PER_TOKEN}, as a token's`, async () => {
+    for (let i = 0; i < MAX_SESSIONS_PER_TOKEN; i++) signInWithOwnerToken(db, sha256(OWNER_TOKEN));
+    const before = sessions();
+    const res = await exchange(OWNER_TOKEN);
+    expect(res.status).toBe(429);
+    expect(((await res.json()) as { error: { message: string } }).error.message).toContain(String(MAX_SESSIONS_PER_TOKEN));
+    expect(sessions()).toEqual(before);
+    expect(() => signInWithOwnerToken(db, sha256(OWNER_TOKEN))).toThrow(LoginError);
+    // Another token's sign-in, and the owner token itself, still work.
+    await signIn(addToken(db, "owner").token);
+    expect((await call("/api/agents", OWNER_TOKEN)).status).toBe(200);
+  });
+
+  it("counts the owner token's sessions through dashboard_sessions_by_owner, and ends another's at start through dashboard_sessions_by_token", () => {
+    signInWithOwnerToken(db, sha256(OWNER_TOKEN));
+    signInWithToken(db, addToken(db, "owner").id);
+    const plan = (sql: string) =>
+      db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(sha256(OWNER_TOKEN))
+        .map((r) => (r as { detail: string }).detail);
+    expect(plan(COUNT_OWNER_SESSIONS)).toEqual(["SEARCH dashboard_sessions USING INDEX dashboard_sessions_by_owner (owner_hash=?)"]);
+    expect(plan(END_OTHER_OWNER_SIGNINS)).toEqual(["SEARCH dashboard_sessions USING INDEX dashboard_sessions_by_token (token_id=?)"]);
   });
 });

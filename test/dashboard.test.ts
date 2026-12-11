@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { accountForToken, addAccount, addToken, listAccounts, recordClient, revokeToken } from "../src/accounts.js";
-import { LOGIN_CODE_TTL_MS, cancelInvite, makeInvite, makeLoginCode, redeemLoginCode, signInWithToken } from "../src/login.js";
+import { LOGIN_CODE_TTL_MS, cancelInvite, makeInvite, makeLoginCode, redeemLoginCode, signInWithOwnerToken, signInWithToken } from "../src/login.js";
 import { connectAgent } from "../src/connect.js";
 import { OWNER_ACCOUNT, openDb, type Db } from "../src/db.js";
 import { addPerson, identityOf, purgeAgent, registerAgent, registerWithIdentity, removeAgent, removePerson, setPersonAdmin, setStatus } from "../src/agents.js";
@@ -1283,10 +1283,27 @@ describe("the page's channels and messages", () => {
       expect(accountForToken(db, full.token, OWNER_TOKEN)).toBeDefined();
     });
 
-    it("keeps the owner token as pasted, starting no session", async () => {
-      const page = await load("");
+    it("keeps a new sign-in session of the owner token, never the token, and signs the approval page in with the session", async () => {
+      const signins: string[] = [];
+      const page = await load("", undefined, {
+        fetch: (url: string, init: RequestInit) => {
+          if (url === "oauth/signin") signins.push((init.headers as Record<string, string> | undefined)?.Authorization ?? "");
+          return fetch(`${base()}${url}`, init);
+        },
+      });
       paste(page, OWNER_TOKEN);
-      await page.until(() => page.store.get("message-cp-token") === OWNER_TOKEN && page.elements["view"].hidden === false);
+      await page.until(() => page.store.has("message-cp-token") && signins.length === 1 && page.elements["view"].hidden === false);
+      const session = page.store.get("message-cp-token")!;
+      expect(session).not.toBe(OWNER_TOKEN);
+      expect(db.prepare("SELECT token_id FROM dashboard_sessions WHERE hash = ?").get(createHash("sha256").update(session).digest("hex"))).toEqual({ token_id: null });
+      expect([...page.store.values()]).not.toContain(OWNER_TOKEN);
+      expect(signins).toEqual([`Bearer ${session}`]);
+    });
+
+    it("keeps working with the owner token a tab already held from before it was exchanged, starting no session", async () => {
+      const page = await load(OWNER_TOKEN);
+      await page.until(() => page.urls.some((u) => u.startsWith("/api/agents")) && page.scheduled());
+      expect(page.store.get("message-cp-token")).toBe(OWNER_TOKEN);
       expect(db.prepare("SELECT COUNT(*) FROM dashboard_sessions").pluck().get()).toBe(0);
     });
 
@@ -9452,6 +9469,19 @@ describe("the page's invites", () => {
       expect((await fetch(`${base()}/api/token`, { headers: auth(reader.token) })).status).toBe(200);
     });
 
+    it("lists a pasted owner token's sign-in as owner, with no token id, and ends it", async () => {
+      const session = signInWithOwnerToken(db, sha(OWNER_TOKEN));
+      const id = liveIds()[0];
+      const page = await load(anaToken);
+      await openSignins(page);
+      expect(sinRows(page)).toEqual([["owner", `signed in ${at(signedAt(id))}`, "End"]]);
+      endButton(page, id).on.click();
+      page.elements["signin-yes"].on.click();
+      await page.until(() => note(page) === `Ended sign-in ${id} (owner).`);
+      expect((await fetch(`${base()}/api/token`, { headers: auth(session) })).status).toBe(401);
+      expect((await fetch(`${base()}/api/token`, { headers: auth(OWNER_TOKEN) })).status).toBe(200);
+    });
+
     it("says when there are none, and when only the first page is shown", async () => {
       const page = await load(anaToken);
       await openSignins(page);
@@ -9583,6 +9613,7 @@ describe("the page's invites", () => {
       for (const [field, value] of [
         ["createdAt", null],
         ["tokenId", "1"],
+        ["tokenId", undefined],
         ["current", false],
         ["kind", "agent"],
       ] as const) {

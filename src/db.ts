@@ -132,20 +132,33 @@ CREATE INDEX IF NOT EXISTS login_codes_by_person ON login_codes (person_id);`;
 // Only a hash of the session id is kept: the id is a bearer credential in place of its token, which `accountForToken`
 // checks afresh on every request, so revoking the token or removing its person ends the session too. Tokens are never
 // deleted, only revoked, so `token_id` needs no ON DELETE. `hash` is UNIQUE, which gives the lookup its index.
-// AUTOINCREMENT so a sign-in's id, which GET and DELETE /api/signins hand out, never names a later sign-in once the
-// highest one is ended. A table from before it is rebuilt by rebuildDashboardSessions(), which creates the same table.
+// A pasted owner token (MESSAGE_CP_HTTP_TOKEN, `signInWithOwnerToken`) has no `tokens` row, so its sessions have a null
+// `token_id` and keep `owner_hash`, the SHA-256 hash of the owner token they were started with, never the token: one
+// column rather than a row in `tokens`, which `token list` and `token revoke` would act on. `accountForToken` accepts
+// such a session only while `owner_hash` is the hash of the owner token `serve` runs with now, so a new owner token ends
+// them. Each row has exactly one of the two. A server from before `owner_hash` finds no token for such a row and
+// refuses it. AUTOINCREMENT so a sign-in's id, which GET and DELETE /api/signins hand out, never names a later sign-in
+// once the highest one is ended. A table from before AUTOINCREMENT or `owner_hash` is rebuilt by
+// rebuildDashboardSessions(), which creates the same table.
 const dashboardSessionsTable = (table: string) => `
 CREATE TABLE IF NOT EXISTS ${table} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   hash TEXT NOT NULL UNIQUE,
-  token_id INTEGER NOT NULL REFERENCES tokens(id),
-  created_at INTEGER NOT NULL
+  token_id INTEGER REFERENCES tokens(id),
+  owner_hash TEXT,
+  created_at INTEGER NOT NULL,
+  CHECK ((token_id IS NULL) <> (owner_hash IS NULL))
 );`;
 
 // Dropping a table drops its indexes, so rebuildDashboardSessions() creates this again.
 const DASHBOARD_SESSIONS_INDEXES = `
 -- Adding a token checks its sessions (the foreign key) through this, not by scanning the table.
 CREATE INDEX IF NOT EXISTS dashboard_sessions_by_token ON dashboard_sessions (token_id);`;
+
+// Not in SCHEMA, which runs before a table without `owner_hash` is rebuilt; migrate and rebuildDashboardSessions()
+// create it. `signInWithOwnerToken` counts, and GET and DELETE /api/signins find, the owner token's sessions through it.
+const DASHBOARD_SESSIONS_OWNER_INDEX = `
+CREATE INDEX IF NOT EXISTS dashboard_sessions_by_owner ON dashboard_sessions (owner_hash) WHERE token_id IS NULL;`;
 
 // Every table lives here so later changes add to one place.
 const SCHEMA = `
@@ -476,28 +489,44 @@ function rebuildLoginCodes(db: Db): void {
   }).immediate();
 }
 
-const dashboardSessionsAutoincrement = (db: Db) =>
-  /\bAUTOINCREMENT\b/i.test(
-    (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'dashboard_sessions'").get() as { sql: string }).sql,
-  );
+// A table made by SCHEMA now has AUTOINCREMENT and `owner_hash`; one from before either has not.
+const dashboardSessionsCurrent = (db: Db) => {
+  const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'dashboard_sessions'").get() as { sql: string }).sql;
+  return /\bAUTOINCREMENT\b/i.test(sql) && /\bowner_hash\b/.test(sql);
+};
+
+/** 1 when rebuildDashboardSessions() has copied every sign-in into its new table. Both tables hold only sign-ins, not history. */
+export const COUNT_DASHBOARD_SESSIONS_COPIED =
+  "SELECT (SELECT count(*) FROM dashboard_sessions) = (SELECT count(*) FROM dashboard_sessions_autoincrement)";
 
 /**
- * Rebuilds a `dashboard_sessions` table from before AUTOINCREMENT as `dashboardSessionsTable`, keeping every row and its
- * id, as rebuildLoginCodes() does for `login_codes`, so that no sign-in id is handed out again once the highest sign-in
- * is ended. Under the write lock, so exactly one process rebuilds. No table refers to `dashboard_sessions`.
+ * Rebuilds a `dashboard_sessions` table from before AUTOINCREMENT or `owner_hash` as `dashboardSessionsTable`, keeping
+ * every row and its id, as rebuildLoginCodes() does for `login_codes`, so that no sign-in id is handed out again once the
+ * highest sign-in is ended, even one ended before the rebuild for a table that had AUTOINCREMENT already, and so that
+ * `token_id` may be null for an owner-token sign-in. Every row kept is a token's,
+ * with a null `owner_hash`. It checks that by counting sign-ins, as rebuildWebhooks() does. Under the write lock, so
+ * exactly one process rebuilds. No table refers to `dashboard_sessions`.
  */
 function rebuildDashboardSessions(db: Db): void {
-  if (dashboardSessionsAutoincrement(db)) return;
+  if (dashboardSessionsCurrent(db)) return;
   db.transaction(() => {
-    if (dashboardSessionsAutoincrement(db)) return;
+    if (dashboardSessionsCurrent(db)) return;
     db.exec(dashboardSessionsTable("dashboard_sessions_autoincrement"));
     db.exec(
       `INSERT INTO dashboard_sessions_autoincrement (id, hash, token_id, created_at)
        SELECT id, hash, token_id, created_at FROM dashboard_sessions ORDER BY id`,
     );
+    if (db.prepare(COUNT_DASHBOARD_SESSIONS_COPIED).pluck().get() !== 1) throw new Error("dashboard_sessions migration lost a sign-in");
+    // A table from before `owner_hash` already has AUTOINCREMENT: its sequence can be past every row kept, and is kept.
+    const seq = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'dashboard_sessions'").pluck().get() as number | undefined;
     db.exec("DROP TABLE dashboard_sessions");
     db.exec("ALTER TABLE dashboard_sessions_autoincrement RENAME TO dashboard_sessions");
+    if (seq !== undefined) {
+      db.prepare("DELETE FROM sqlite_sequence WHERE name = 'dashboard_sessions'").run();
+      db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('dashboard_sessions', ?)").run(seq);
+    }
     db.exec(DASHBOARD_SESSIONS_INDEXES);
+    db.exec(DASHBOARD_SESSIONS_OWNER_INDEX);
   }).immediate();
 }
 
@@ -624,6 +653,7 @@ function migrate(db: Db, path: string): void {
   addColumn(db, "cancelled_at", "INTEGER", "login_codes");
   rebuildLoginCodes(db);
   rebuildDashboardSessions(db);
+  db.exec(DASHBOARD_SESSIONS_OWNER_INDEX);
   // GET /api/invites pages an account's unused invites newest first, and storeCode counts its invites, through this.
   db.exec("CREATE INDEX IF NOT EXISTS login_codes_invites ON login_codes (account_id, used_at, id) WHERE invite = 1");
   // storeCode counts the unexpired unused `login-link` codes through this, not by scanning invites or the expired codes

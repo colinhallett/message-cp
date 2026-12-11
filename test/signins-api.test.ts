@@ -4,11 +4,11 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addAccount, addToken, revokeToken } from "../src/accounts.js";
+import { accountForToken, addAccount, addToken, revokeToken } from "../src/accounts.js";
 import { addPerson, removePerson, setPersonAdmin } from "../src/agents.js";
-import { OWNER_ACCOUNT, openDb, type Db } from "../src/db.js";
+import { COUNT_DASHBOARD_SESSIONS_COPIED, OWNER_ACCOUNT, openDb, type Db } from "../src/db.js";
 import { startHttp, type HttpServer } from "../src/http.js";
-import { NotAdminError, endSigninBy, listSigninsBy, makeLoginCode, redeemLoginCode } from "../src/login.js";
+import { NotAdminError, endSigninBy, listSigninsBy, makeLoginCode, redeemLoginCode, signInWithOwnerToken } from "../src/login.js";
 
 // An admin person's token, or a sign-in of one, lists its account's dashboard sign-ins (GET /api/signins) and ends one
 // (DELETE /api/signins?id=), on a server with the owner's account and a friend's. Sign-ins are made by redeeming real
@@ -189,12 +189,57 @@ describe("DELETE /api/signins", () => {
     ]);
     expect(
       reopened.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'dashboard_sessions' AND sql IS NOT NULL").pluck().all(),
-    ).toEqual(["dashboard_sessions_by_token"]);
+    ).toEqual(["dashboard_sessions_by_token", "dashboard_sessions_by_owner"]);
     // Ending the highest sign-in leaves its id taken: the next one gets 6.
     reopened.prepare("DELETE FROM dashboard_sessions WHERE id = 5").run();
     const session = redeemLoginCode(reopened, makeLoginCode(reopened, "owner").code);
     expect(reopened.prepare("SELECT id FROM dashboard_sessions WHERE hash = ?").pluck().get(sha256(session))).toBe(6);
     reopened.close();
+  });
+
+  it("rebuilds a dashboard_sessions table from main, before owner_hash, keeping every sign-in working, its id and its sequence", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "message-cp-signins-main-")), "db.sqlite");
+    openDb(file).close();
+    const raw = new Database(file);
+    raw.exec(`
+      DROP TABLE dashboard_sessions;
+      CREATE TABLE dashboard_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        hash TEXT NOT NULL UNIQUE,
+        token_id INTEGER NOT NULL REFERENCES tokens(id),
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX dashboard_sessions_by_token ON dashboard_sessions (token_id);
+      INSERT INTO tokens (id, hash, account_id, created_at) VALUES (7, 'h', 1, 1);
+      INSERT INTO dashboard_sessions (id, hash, token_id, created_at) VALUES (3, '${sha256("kept-session")}', 7, 10), (9, 'b', 7, 20);
+      DELETE FROM dashboard_sessions WHERE id = 9;
+    `);
+    raw.close();
+    const reopened = openDb(file);
+    openDb(file).close(); // a second open is harmless
+    expect(reopened.prepare("SELECT sql FROM sqlite_master WHERE name = 'dashboard_sessions'").pluck().get()).toMatch(/owner_hash TEXT/);
+    expect(reopened.prepare("SELECT * FROM dashboard_sessions ORDER BY id").all()).toEqual([
+      { id: 3, hash: sha256("kept-session"), token_id: 7, owner_hash: null, created_at: 10 },
+    ]);
+    // The sign-in made on main still signs in as its token.
+    expect(accountForToken(reopened, "kept-session", OWNER_TOKEN)).toEqual({ account: OWNER_ACCOUNT, readOnly: false, agentOnly: false, session: 3 });
+    // Sign-in 9 was ended on main, so its id is never handed out again.
+    const session = redeemLoginCode(reopened, makeLoginCode(reopened, "owner").code);
+    expect(reopened.prepare("SELECT id FROM dashboard_sessions WHERE hash = ?").pluck().get(sha256(session))).toBe(10);
+    expect(signInWithOwnerToken(reopened, sha256(OWNER_TOKEN))).toMatch(/^[0-9a-f]{64}$/);
+    // A row is a token's or the owner token's, never both or neither.
+    expect(() => reopened.prepare("INSERT INTO dashboard_sessions (hash, token_id, owner_hash, created_at) VALUES ('x', 7, 'o', 1)").run()).toThrow(/CHECK/);
+    expect(() => reopened.prepare("INSERT INTO dashboard_sessions (hash, created_at) VALUES ('y', 1)").run()).toThrow(/CHECK/);
+    reopened.close();
+  });
+
+  it("checks the copy under the write lock by reading only the two dashboard_sessions tables, not other history", () => {
+    signIn("owner", "maria");
+    db.exec("CREATE TABLE dashboard_sessions_autoincrement AS SELECT * FROM dashboard_sessions");
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${COUNT_DASHBOARD_SESSIONS_COPIED}`).all() as { detail: string }[]).map((r) => r.detail);
+    const tables = plan.filter((d) => /\b(SCAN|SEARCH)\b/.test(d)).map((d) => d.split(" ")[1]);
+    expect(tables.filter((t) => t !== "CONSTANT").sort()).toEqual(["dashboard_sessions", "dashboard_sessions_autoincrement"]);
+    expect(db.prepare(COUNT_DASHBOARD_SESSIONS_COPIED).pluck().get()).toBe(1);
   });
 
   it("answers 404, changing nothing, for another account's sign-in, one of a revoked token or removed person, and an unknown id", async () => {
@@ -303,8 +348,8 @@ describe("/api/signins", () => {
     const idOf = (name: string) => db.prepare("SELECT id FROM agents WHERE name = ?").pluck().get(name) as number;
     const before = snapshot();
     for (const by of [idOf("ben"), idOf("fay"), 9999]) {
-      expect(() => listSigninsBy(db, OWNER_ACCOUNT, by, undefined, 10, 0)).toThrow(NotAdminError);
-      expect(() => endSigninBy(db, OWNER_ACCOUNT, by, admin.id)).toThrow(NotAdminError);
+      expect(() => listSigninsBy(db, OWNER_ACCOUNT, by, undefined, 10, 0, sha256(OWNER_TOKEN))).toThrow(NotAdminError);
+      expect(() => endSigninBy(db, OWNER_ACCOUNT, by, admin.id, sha256(OWNER_TOKEN))).toThrow(NotAdminError);
     }
     expect(snapshot()).toEqual(before);
   });
@@ -346,20 +391,24 @@ describe("/api/signins", () => {
       if (sql.includes("dashboard_sessions")) seen.push(sql);
       return prepare(sql);
     }) as typeof db.prepare);
-    listSigninsBy(db, OWNER_ACCOUNT, by, undefined, 10, 0);
-    endSigninBy(db, OWNER_ACCOUNT, by, admin.id + 1);
+    listSigninsBy(db, OWNER_ACCOUNT, by, undefined, 10, 0, sha256(OWNER_TOKEN));
+    endSigninBy(db, OWNER_ACCOUNT, by, admin.id + 1, sha256(OWNER_TOKEN));
     vi.restoreAllMocks();
     expect(seen).toHaveLength(2);
     const plan = (sql: string, ...args: unknown[]) =>
       db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map((r) => (r as { detail: string }).detail);
-    // The sort covers only the account's live sign-ins, which are account-sized.
-    expect(plan(seen[0], OWNER_ACCOUNT, 10, 0)).toEqual([
+    // The sort covers only the account's live sign-ins and the owner token's, which are account-sized.
+    expect(plan(seen[0], OWNER_ACCOUNT, sha256(OWNER_TOKEN), 10, 0)).toEqual([
+      "MERGE (UNION ALL)",
+      "LEFT",
       "SEARCH tokens USING INDEX tokens_live_by_account (account_id=?)",
       "SEARCH dashboard_sessions USING INDEX dashboard_sessions_by_token (token_id=?)",
       "SEARCH people USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
       "USE TEMP B-TREE FOR ORDER BY",
+      "RIGHT",
+      "SEARCH dashboard_sessions USING INDEX dashboard_sessions_by_owner (owner_hash=?)",
     ]);
-    expect(plan(seen[1], admin.id, OWNER_ACCOUNT)).toEqual([
+    expect(plan(seen[1], admin.id, OWNER_ACCOUNT, sha256(OWNER_TOKEN))).toEqual([
       "SEARCH dashboard_sessions USING INTEGER PRIMARY KEY (rowid=?)",
       "CORRELATED SCALAR SUBQUERY 1",
       "SEARCH tokens USING INTEGER PRIMARY KEY (rowid=?)",

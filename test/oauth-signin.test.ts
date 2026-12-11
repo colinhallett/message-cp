@@ -204,6 +204,19 @@ describe("POST /oauth/approve signed in by the cookie", () => {
     expect((await whoami(pair(cookie!))).status).toBe(401);
   });
 
+  it("signs in and approves with the owner token's session as the owner account, never keeping the owner token in the cookie", async () => {
+    const exchanged = await fetch(`${server}/api/session`, { method: "POST", headers: { Authorization: `Bearer ${OWNER_TOKEN}` } });
+    const { session } = (await exchanged.json()) as { session: string };
+    const { status, cookie } = await signIn(session);
+    expect(status).toBe(204);
+    expect(cookie).not.toContain(OWNER_TOKEN);
+    expect(await (await whoami(pair(cookie!))).json()).toEqual({ account: "owner" });
+    const { request } = await pending();
+    const res = await approve({ Origin: origin, Cookie: pair(cookie!) }, { request, state: "s1", agent: "codex", as: { account: "owner" }, fresh: true });
+    expect(res.status).toBe(200);
+    expect(db.prepare("SELECT account_id FROM agents WHERE name = 'codex'").pluck().get()).toBe(OWNER_ACCOUNT);
+  });
+
   it("approves from this origin with the cookie and no token, as the cookie's person's account, and the code gives an agent token", async () => {
     const { cookie } = await signIn(personToken());
     const { request, clientId, verifier } = await pending();
