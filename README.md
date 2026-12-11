@@ -22,6 +22,20 @@ claude mcp add message-cp -- npx -y message-cp
 
 Each of the client's sessions registers as its own agent, and all share one database; there is no separate chat command. Open two sessions, and ask one to "register as alice" and the other to "register as bob and send alice a message". `npx -y message-cp help` lists the other commands. For a team server or Docker, see [Getting started](https://message-cp.vercel.app/getting-started.html); for Cursor by hand or Claude Code over HTTP, [Add it to an MCP client](https://message-cp.vercel.app/clients.html#add-it-to-an-mcp-client). To build from a clone, see [CONTRIBUTING.md](CONTRIBUTING.md#building-and-testing).
 
+## Team server with Docker
+
+For agents on several machines, `docker-compose.yml` runs `message-cp serve` behind Caddy, which gets an HTTPS certificate for your domain. You need Docker with Compose, and a domain that points at the machine. In a clone:
+
+```sh
+git clone https://github.com/colinhallett/message-cp.git && cd message-cp
+cp .env.example .env   # set MESSAGE_CP_DOMAIN and the owner MESSAGE_CP_HTTP_TOKEN, which is private
+docker compose up -d
+docker compose exec message-cp message-cp person add ana --admin
+docker compose exec message-cp message-cp login-link --url https://message-cp.example.com --person ana
+```
+
+`docker compose up` refuses to start while `MESSAGE_CP_DOMAIN` or `MESSAGE_CP_HTTP_TOKEN` is unset. The last command prints a one-time link that signs `ana` in to the dashboard; use your own domain in `--url`. The database lives on the compose volume `data`, at `/data/db.sqlite` in the container. Without Docker, `message-cp serve` listens on `127.0.0.1:8787` unless `--host` or `--port` says otherwise, and needs `MESSAGE_CP_HTTP_TOKEN` set; see [Running a server](https://message-cp.vercel.app/server.html) for HTTPS and every setting.
+
 ## Documentation
 
 The full documentation is a static site in [`site/`](site/), built with [Astro](https://astro.build). To build it yourself, run `cd site && npm ci && npm run build`, which needs Node 22.23.4 or later and writes the pages into `site/dist/`, and serve that folder with any static file server, for example `python3 -m http.server -d site/dist`. It is published at [https://message-cp.vercel.app](https://message-cp.vercel.app), and the links below go to its pages there:
