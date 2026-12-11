@@ -65,7 +65,7 @@ export const MAX_INVITES_PER_ACCOUNT = 100;
 /**
  * Sign-in sessions one token, or the owner token, may have at once (POST /api/session, each paste of the token into the
  * dashboard making one); past this its next is refused until an admin person ends some in "Sign-ins" (a new token can be
- * made in its place otherwise). Sessions do not expire. Counted per token, so pasting one token in a loop cannot grow
+ * made in its place otherwise, or `serve` started with a new owner token). Sessions do not expire. Counted per token, so pasting one token in a loop cannot grow
  * `dashboard_sessions` past this, nor refuse another token's sign-in.
  */
 export const MAX_SESSIONS_PER_TOKEN = 100;
@@ -888,7 +888,9 @@ export const COUNT_OWNER_SESSIONS = "SELECT COUNT(*) FROM dashboard_sessions WHE
  */
 export const signInWithOwnerToken = (db: Db, ownerHash: string, now = Date.now()): string =>
   db.transaction((): string => {
-    if ((db.prepare(COUNT_OWNER_SESSIONS).pluck().get(ownerHash) as number) >= MAX_SESSIONS_PER_TOKEN) throw new LoginError(SESSIONS_FULL);
+    if ((db.prepare(COUNT_OWNER_SESSIONS).pluck().get(ownerHash) as number) >= MAX_SESSIONS_PER_TOKEN) {
+      throw new LoginError(`The owner token already has ${MAX_SESSIONS_PER_TOKEN} dashboard sign-ins; an admin person of the owner account can end some in Sign-ins.`);
+    }
     return startSession(db, null, now, ownerHash);
   }).immediate();
 

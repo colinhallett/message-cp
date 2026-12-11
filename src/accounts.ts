@@ -358,7 +358,8 @@ function recordUse(db: Db, token: number, lastUsedAt: number | null): void {
  * token whose agent or person has been removed included. A created token it accepts is recorded as used now (see
  * `recordUse`), even if a later check refuses the request; nothing is recorded for `ownerToken` or a refused token.
  *
- * `token` may also be a dashboard sign-in session id (`dashboard_sessions`, made by `redeemLoginCode` or `signInWithToken`). When no token's
+ * `token` may also be a dashboard sign-in session id (`dashboard_sessions`, made by `redeemLoginCode`, `signInWithToken` or
+ * `signInWithOwnerToken`). When no token's
  * hash matches, the session is found by its hash and its token by `tokens.id`, then every check above applies to that
  * token's row, so a session of a revoked token, or of a person token whose person was removed, gives undefined as the
  * token itself would. Its answer is its token's, with `session` set to the session's row id. A session with no token

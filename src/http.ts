@@ -421,7 +421,6 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
   if (!options.token) throw new Error("an HTTP token is required");
   // The owner token's hash, which its dashboard sign-ins keep (`signInWithOwnerToken`) and are listed and ended by.
   const ownerHash = hashToken(options.token);
-  endOtherOwnerSignins(db, ownerHash);
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs < 0) throw new Error("idleTimeoutMs must be a finite number >= 0");
   const maxSessions = options.maxSessions ?? DEFAULT_MAX_SESSIONS;
@@ -1954,6 +1953,8 @@ export async function startHttp(db: Db, options: HttpOptions): Promise<HttpServe
     live.ready.catch(() => {});
   };
 
+  // A new owner token ends the dashboard sign-ins of the one before, once the options above are known to be good.
+  endOtherOwnerSignins(db, ownerHash);
   const server = createHttpServer((req, res) => {
     handle(req, res).catch((err) => {
       console.error(`message-cp serve: ${err instanceof Error ? err.message : String(err)}`);

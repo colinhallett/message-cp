@@ -5,9 +5,9 @@ import { INVITE_TTL_MS, MAX_SESSIONS_PER_TOKEN, MAX_TOKEN_NOTE_LENGTH } from "./
 import { MAX_BODY_LENGTH } from "./messages.js";
 
 // The page served at GET / by `message-cp serve`. It holds no data and no token: it asks for a token, which it exchanges
-// once for a sign-in session with POST /api/session (keeping the owner token as it is), or redeems the
+// once for a sign-in session with POST /api/session, the owner token's included, or redeems the
 // one-time code a `message-cp login-link` link carries in its fragment for a sign-in session with POST /api/login, keeps
-// the session (or owner token) in sessionStorage (that tab only), with any others "Add a token" saved there under names to
+// the session in sessionStorage (that tab only), with any others "Add a token" saved there under names to
 // switch between, signs the browser in to the approval page with POST
 // oauth/signin for a full or person token under an https public URL (and out with DELETE on "Forget token", which also signs out its other dashboard tabs),
 // ends a sign-in session it forgets with DELETE /api/session,
@@ -1134,8 +1134,8 @@ form.addEventListener("submit", (event) => {
 // Signs this tab in with a pasted token: sends it once to POST /api/session as its bearer, and keeps the sign-in session
 // the answer gives in place of the token, as login() keeps a link's session, under name when other tokens are saved; a
 // saved entry holding the pasted token itself (saved before sessions) is given the session instead, keeping its name
-// unless another is typed. Only when the answer says there is nothing to exchange (the owner token, or a value that is
-// already a session) is the pasted value kept, as it was before. Any token the tab held is forgotten first, and the token form shows while the request
+// unless another is typed. Only when the answer says there is nothing to exchange (a value that is already a session)
+// is the pasted value kept, as it was before. Any token the tab held is forgotten first, and the token form shows while the request
 // is in flight; a token submitted or forgotten meanwhile wins, so the answer is dropped. A refusal, or no answer, leaves
 // the form with the reason and keeps nothing.
 // The token a POST /api/session is in flight for and the tokenGeneration it started under, or undefined; Forget on that
@@ -1214,7 +1214,7 @@ tokenPick.addEventListener("change", () => {
 });
 
 // Signing out forgets this tab's token, ending its sign-in session on the server with DELETE /api/session (a raw token
-// held from before sessions, or the owner token, ends nothing), clears the approval page's sign-in cookie for the whole
+// or owner token held from before sessions ends nothing), clears the approval page's sign-in cookie for the whole
 // browser once any sign-in in flight has been answered, and has every other dashboard tab of the browser forget its
 // token. Without a public URL there is no oauth/signin, and the DELETE gets 404, which changes nothing.
 // With other tokens saved, it forgets only this one, removing it and its name from SAVED, ends its session and clears
